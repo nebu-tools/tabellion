@@ -179,7 +179,7 @@ column_text <- function(x, name, digits, na, decimal_mark, big_mark, call = sys.
                 big.mark = big_mark)
       }
     }
-    text[is.infinite(x)] <- ifelse(x[is.infinite(x)] > 0, "∞", "−∞")
+    text[is.infinite(x)] <- ifelse(x[is.infinite(x)] > 0, "\u221e", "\u2212\u221e")
     kind <- "number"
   } else if (is.character(x)) {
     text <- x
@@ -344,7 +344,7 @@ typst_table_style <- function(source, name) {
 #' when `header` is `TRUE`.
 #'
 #' @inheritParams add_paragraph
-#' @param target The table's caption label, or its block id (`"t:…"`).
+#' @param target The table's caption label, or its block id (`"t:..."`).
 #' @param data A data frame with the table's shape. Missing values leave a
 #'   cell as it is.
 #' @param header `TRUE` when the table's first row holds the column names.

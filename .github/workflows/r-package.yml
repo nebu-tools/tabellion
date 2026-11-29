@@ -26,8 +26,8 @@ jobs:
       - run: Rscript -e 'install.packages(c("jsonlite", "knitr", "rmarkdown", "testthat"), repos = "https://cloud.r-project.org")'
       - name: Stage the package with vendored crates
         run: |
-          stage=$(tools/stage-r.sh)
-          echo "STAGE=$stage" >> "$GITHUB_ENV"
+          pkg=$(tools/stage-r.sh)
+          echo "STAGE=$(dirname "$pkg")" >> "$GITHUB_ENV"
       - name: Build the source tarball
         run: |
           cd "$STAGE"
@@ -81,11 +81,15 @@ jobs:
           CARGO_NET_OFFLINE: "true"
         run: R CMD check --no-manual dist/tabellion_*.tar.gz
       - name: Fail on warnings and notes of ours
+        # The one left is "checking compiled code": exit and abort from
+        # Rust's standard library and a non-API call that extendr makes,
+        # which every package built with extendr shows.
         shell: bash
         run: |
           log=tabellion.Rcheck/00check.log
           cat "$log"
-          if grep -E "^Status: .*(WARNING|NOTE)" "$log"; then exit 1; fi
+          ours=$(grep -E "^\* checking .*\.\.\. (WARNING|NOTE)" "$log" | grep -v "checking compiled code" || true)
+          if [ -n "$ours" ]; then echo "$ours"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

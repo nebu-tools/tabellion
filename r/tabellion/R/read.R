@@ -27,7 +27,7 @@ key <- function(name, empty = character(), as = name) field(as, function(i) i[[n
 #'
 #' @inheritParams add_paragraph
 #' @return A data frame with one row per top-level block of the body: `id`
-#'   (`p:…` for a paragraph Word saved, `t:…` for a table, else `#index`),
+#'   (`p:...` for a paragraph Word saved, `t:...` for a table, else `#index`),
 #'   `kind` (`paragraph`, `table`, `content_control`, `section`, `bookmark`
 #'   or `other`), `style` (the style id), `style_name` (the name Word
 #'   shows), `level` (the outline level of a heading) and `text`.
@@ -89,7 +89,7 @@ typed <- function(x, decimal_mark) {
     d <- as.Date(x, optional = TRUE)
     if (!anyNA(d[!is.na(x) & nzchar(x)])) return(d)
   }
-  numeric_text <- gsub("−", "-", trimws(x))
+  numeric_text <- gsub("\u2212", "-", trimws(x))
   if (decimal_mark != ".") numeric_text <- gsub(decimal_mark, ".", numeric_text, fixed = TRUE)
   numeric_text[!nzchar(numeric_text)] <- NA
   converted <- utils::type.convert(numeric_text, as.is = TRUE, na.strings = c("NA", ""))

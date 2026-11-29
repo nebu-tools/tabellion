@@ -64,6 +64,25 @@ PY
     cargo metadata --format-version 1 --manifest-path rustlib/Cargo.toml >/dev/null
     cargo vendor --locked --manifest-path rustlib/Cargo.toml rust/vendor \
         > rust/vendor-config.toml
+    # R CMD check wants LF line ends in C sources; cargo checks vendored
+    # files against .cargo-checksum.json, so the sums are written anew.
+    python3 -I - rust/vendor <<'FIX'
+import hashlib, json, pathlib, sys
+for crate in pathlib.Path(sys.argv[1]).iterdir():
+    sums = crate / ".cargo-checksum.json"
+    if not sums.exists():
+        continue
+    meta = json.loads(sums.read_text())
+    changed = False
+    for f in list(crate.rglob("*")):
+        if f.suffix in (".c", ".h") and b"\r\n" in f.read_bytes():
+            data = f.read_bytes().replace(b"\r\n", b"\n")
+            f.write_bytes(data)
+            meta["files"][str(f.relative_to(crate))] = hashlib.sha256(data).hexdigest()
+            changed = True
+    if changed:
+        sums.write_text(json.dumps(meta))
+FIX
     tar -C rust -cJf rust/vendor.tar.xz vendor
     rm -rf rust/vendor
 )
