@@ -1,0 +1,116 @@
+name: R package
+
+# Builds the R package as a release tarball with every crate vendored,
+# checks it on Linux, macOS and Windows for the current and the previous
+# R, and on main publishes the staged tree to the branch r-universe, from
+# which R-universe builds binaries and serves the source package.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - uses: r-lib/actions/setup-pandoc@v2
+      - run: Rscript -e 'install.packages(c("jsonlite", "knitr", "rmarkdown", "testthat"), repos = "https://cloud.r-project.org")'
+      - name: Stage the package with vendored crates
+        run: |
+          stage=$(tools/stage-r.sh)
+          echo "STAGE=$stage" >> "$GITHUB_ENV"
+      - name: Build the source tarball
+        run: |
+          cd "$STAGE"
+          R CMD build tabellion
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          mv tabellion_*.tar.gz "$GITHUB_WORKSPACE/dist/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabellion-source
+          path: dist/
+      - name: Keep the staged tree for publishing
+        run: tar -C "$STAGE" -czf staged.tar.gz tabellion
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabellion-staged
+          path: staged.tar.gz
+
+  check:
+    needs: stage
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        r: [release, oldrel-1]
+    runs-on: ${{ matrix.os }}
+    env:
+      _R_CHECK_FORCE_SUGGESTS_: "false"
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tabellion-source
+          path: dist
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+          rtools-version: ""
+      - uses: r-lib/actions/setup-pandoc@v2
+      - name: Rust for the Windows toolchain of R
+        if: runner.os == 'Windows'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-gnu
+      - name: Rust
+        if: runner.os != 'Windows'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: Rscript -e 'install.packages(c("jsonlite", "knitr", "rmarkdown", "testthat"), repos = "https://cloud.r-project.org")'
+      - name: Check the source package offline
+        shell: bash
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: R CMD check --no-manual dist/tabellion_*.tar.gz
+      - name: Fail on warnings and notes of ours
+        shell: bash
+        run: |
+          log=tabellion.Rcheck/00check.log
+          cat "$log"
+          if grep -E "^Status: .*(WARNING|NOTE)" "$log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: check-${{ matrix.os }}-${{ matrix.r }}
+          path: tabellion.Rcheck/
+
+  publish:
+    # R-universe builds the package from this branch: a standalone tree
+    # whose crates are vendored, so its source package builds offline.
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tabellion-staged
+      - name: Push the staged tree to the r-universe branch
+        run: |
+          mkdir tree && tar -C tree -xzf staged.tar.gz
+          cd tree/tabellion
+          git init -q -b r-universe
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Stage the R package from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" r-universe

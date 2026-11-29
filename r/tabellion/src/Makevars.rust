@@ -1,17 +1,14 @@
-# Shared Cargo build rules for the Rust engine, included by Makevars and
-# Makevars.win. In the repository the package builds against the Cargo
-# workspace; in a release tarball it builds offline from the vendored
-# sources (see tools/stage-r.sh).
-CARGO ?= cargo
-CARGO_JOBS ?= 2
-CARGO_TARGET_DIR_LOCAL = rustlib/target
+# Cargo rules shared by Makevars and Makevars.win, in portable make.
+#
+# A release tarball (tools/stage-r.sh) carries the crates vendored in
+# rust/vendor.tar.xz and builds offline into rustlib/target. In the
+# repository the package is a member of the Cargo workspace and builds into
+# the workspace's target directory; the library is then copied to where the
+# link line expects it.
+CARGO = cargo
+CARGO_JOBS = 2
+LOCAL_TARGET = rustlib/target
 
-ifneq ($(wildcard rust/vendor.tar.xz rust/vendor),)
-CARGO_RELEASE_ENV = CARGO_NET_OFFLINE=true
-CARGO_RELEASE_FLAGS = --locked --offline -j $(CARGO_JOBS)
-endif
-
-.PHONY: all cargo-force
 all: $(SHLIB)
 
 $(SHLIB): $(RUSTLIB)
@@ -23,19 +20,30 @@ Makevars.platform:
 $(RUSTLIB): cargo-force
 	@set -e; \
 	rustc --version; \
+	target_dir="$(LOCAL_TARGET)"; flags=""; \
 	if [ -f rust/vendor.tar.xz ] || [ -d rust/vendor ]; then \
 	    if [ ! -d rust/vendor ]; then \
 	        rm -rf rust/vendor.tmp; mkdir -p rust/vendor.tmp; \
 	        tar -xJf rust/vendor.tar.xz -C rust/vendor.tmp; \
 	        mv rust/vendor.tmp/vendor rust/vendor; rmdir rust/vendor.tmp; \
 	    fi; \
-	    mkdir -p .cargo; \
-	    cp rust/vendor-config.toml .cargo/config.toml; \
-	elif [ -d rust/local ]; then \
-	    printf '%s\n' 'Release staging is missing the Cargo vendor archive.' >&2; \
+	    mkdir -p .cargo; cp rust/vendor-config.toml .cargo/config.toml; \
+	    flags="--locked --offline -j $(CARGO_JOBS)"; CARGO_NET_OFFLINE=true; export CARGO_NET_OFFLINE; \
+	elif [ -f ../../../Cargo.toml ] && grep -q 'r/tabellion/src/rustlib' ../../../Cargo.toml; then \
+	    target_dir="`cd ../../.. && pwd`/target"; \
+	else \
+	    printf '%s\n' 'This copy of tabellion has neither the vendored crates of a release nor the Cargo workspace; build it from tools/stage-r.sh.' >&2; \
 	    exit 1; \
+	fi; \
+	$(RUST_PREPARE); \
+	R_HOME="$(R_HOME)" $(RUST_BUILD_ENV) "$(CARGO)" build --release --lib $$flags $(RUST_TARGET_FLAG) \
+	    --manifest-path rustlib/Cargo.toml --target-dir "$$target_dir"; \
+	if [ "$$target_dir" != "$(LOCAL_TARGET)" ]; then \
+	    rel=`echo "$(RUSTLIB)" | sed 's|^$(LOCAL_TARGET)/||'`; \
+	    mkdir -p `dirname "$(RUSTLIB)"`; \
+	    cp "$$target_dir/$$rel" "$(RUSTLIB)"; \
 	fi
-	$(RUST_PREPARE)
-	R_HOME="$(R_HOME)" $(CARGO_RELEASE_ENV) $(RUST_BUILD_ENV) \
-	    "$(CARGO)" build --release --lib $(CARGO_RELEASE_FLAGS) $(RUST_TARGET_FLAG) \
-	    --manifest-path rustlib/Cargo.toml --target-dir "$(CARGO_TARGET_DIR_LOCAL)"
+
+cargo-force:
+
+.PHONY: all cargo-force

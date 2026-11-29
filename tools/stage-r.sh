@@ -34,6 +34,10 @@ for name in ("nebu-docx", "tabellion-typst"):
     original = repo / "crates" / name
     dest = src / "rust/local" / name
     shutil.copytree(original / "src", dest / "src")
+    # Files the sources include at build time live beside them.
+    for extra in ("typst",):
+        if (original / extra).is_dir():
+            shutil.copytree(original / extra, dest / extra)
     manifest = (original / "Cargo.toml").read_text().split("[dev-dependencies]")[0]
     manifest = re.sub(
         r"^([\w-]+)\.workspace = true$",
@@ -44,9 +48,12 @@ for name in ("nebu-docx", "tabellion-typst"):
     (dest / "Cargo.toml").write_text(manifest)
 
 manifest = src / "rustlib/Cargo.toml"
+release = re.search(r"^\[profile\.release\]\n(?:[^\[\n].*\n?)*", root_manifest, re.M)
 manifest.write_text(
     manifest.read_text().split("[dev-dependencies]")[0]
     .replace("../../../../crates/", "../rust/local/")
+    + "\n[workspace]\n\n"
+    + (release.group(0) if release else "")
 )
 shutil.copyfile(repo / "Cargo.lock", src / "rustlib/Cargo.lock")
 PY

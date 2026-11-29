@@ -1,0 +1,20 @@
+test_that("a document opens, reads and saves unchanged byte for byte", {
+  doc <- open_docx(template())
+  expect_s3_class(doc, "tabellion_doc")
+  blocks <- docx_blocks(doc)
+  expect_named(blocks, c("id", "kind", "style", "style_name", "level", "text"))
+  expect_equal(blocks$text[blocks$kind == "paragraph"][1], "Breeding bird survey")
+  out <- tempfile(fileext = ".docx")
+  save_docx(doc, out)
+  expect_identical(readBin(out, "raw", file.size(out)), readBin(template(), "raw", file.size(template())))
+  expect_output(print(doc), "report-template.docx")
+})
+
+test_that("places name blocks in one way each", {
+  expect_s3_class(end(), "tabellion_place")
+  expect_equal(before(heading = "Methods")$locator, "heading:Methods")
+  expect_equal(after(block = "p:1A2B3C4D")$locator, "p:1A2B3C4D")
+  expect_equal(replacing(label = "tab-sites")$position, "replace")
+  expect_error(before(heading = "A", bookmark = "b"), class = "tabellion_error_invalid")
+  expect_error(after(), class = "tabellion_error_invalid")
+})
