@@ -54,7 +54,12 @@ jobs:
           r-version: release
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
-      - run: Rscript -e 'install.packages(c("jsonlite", "testthat"), repos = "https://cloud.r-project.org")'
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          # Named here rather than read from DESCRIPTION, whose
+          # SystemRequirements would install the distribution's cargo.
+          packages: any::jsonlite, any::testthat
+          dependencies: '"hard"'
       - run: R CMD INSTALL r/tabellion
       - name: R tests, keeping what they write
         run: |

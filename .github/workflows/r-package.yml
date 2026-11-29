@@ -13,6 +13,11 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Read-only by default; only the publish job, which runs on pushes to
+# main and never for a pull request, may write.
+permissions:
+  contents: read
+
 jobs:
   stage:
     runs-on: ubuntu-24.04
@@ -23,7 +28,14 @@ jobs:
         with:
           r-version: release
       - uses: r-lib/actions/setup-pandoc@v2
-      - run: Rscript -e 'install.packages(c("jsonlite", "knitr", "rmarkdown", "testthat"), repos = "https://cloud.r-project.org")'
+      # Binary packages from Posit's repository, with the system libraries
+      # they need; installing from CRAN's sources needed libuv for fs.
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          # Named here rather than read from DESCRIPTION, whose
+          # SystemRequirements would install the distribution's cargo.
+          packages: any::jsonlite, any::knitr, any::rmarkdown, any::testthat
+          dependencies: '"hard"'
       - name: Stage the package with vendored crates
         run: |
           pkg=$(tools/stage-r.sh)
@@ -74,7 +86,10 @@ jobs:
       - name: Rust
         if: runner.os != 'Windows'
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: Rscript -e 'install.packages(c("jsonlite", "knitr", "rmarkdown", "testthat"), repos = "https://cloud.r-project.org")'
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: any::jsonlite, any::knitr, any::rmarkdown, any::testthat
+          dependencies: '"hard"'
       - name: Check the source package offline
         shell: bash
         env:
@@ -100,7 +115,7 @@ jobs:
     # R-universe builds the package from this branch: a standalone tree
     # whose crates are vendored, so its source package builds offline.
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'nebu-tools/tabellion'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
