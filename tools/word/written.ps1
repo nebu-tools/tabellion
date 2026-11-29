@@ -12,7 +12,9 @@
 # (GetCrossReferenceItems) for the labels Table, Figure and Equation, every
 # field's code and result before and after Word updates all fields of all
 # stories, each REF field with the text of the bookmark it names, the
-# footnotes, and the inline pictures with their sizes in points.
+# footnotes, the inline pictures with their sizes in points, the text of
+# each table's cells, the tracked changes with their author, date and
+# kind, and the number of equations.
 #
 # Safety: the script starts its Word through Word.psm1, which learns the
 # process id of that instance from the instance itself and refuses one that
@@ -93,7 +95,14 @@ try {
       }
       $st = $null
       try { $st = $t.Style.NameLocal } catch {}
+      $cells = @()
+      foreach ($c in $t.Range.Cells) {
+        if ($c.NestingLevel -ne $t.NestingLevel) { continue }
+        $text = (Text-Of $c.Range) -replace "[\r\a]+$", ''
+        $cells += [ordered]@{ row = $c.RowIndex; column = $c.ColumnIndex; text = $text }
+      }
       $r.tables += [ordered]@{
+        cells = $cells
         style = $st; rows = $t.Rows.Count; columns = $t.Columns.Count; header_rows = $heads
         heading_rows = [bool]$t.ApplyStyleHeadingRows; row_bands = [bool]$t.ApplyStyleRowBands; first_column = [bool]$t.ApplyStyleFirstColumn
         nested = $t.Tables.Count
@@ -131,6 +140,11 @@ try {
     }
     $r.footnotes = @()
     foreach ($fn in $doc.Footnotes) { $r.footnotes += [ordered]@{ index = $fn.Index; text = (Text-Of $fn.Range) } }
+    $r.revisions = @()
+    foreach ($rev in $doc.Revisions) {
+      $r.revisions += [ordered]@{ type = [int]$rev.Type; author = $rev.Author; date = $rev.Date.ToString('yyyy-MM-ddTHH:mm:ss'); text = $rev.Range.Text }
+    }
+    $r.equations = $doc.OMaths.Count
     $r.inline_shapes = @()
     foreach ($s in $doc.InlineShapes) { $r.inline_shapes += [ordered]@{ type = [int]$s.Type; width = $s.Width; height = $s.Height; alt = $s.AlternativeText } }
     Set-Property $doc 'Company' ''
