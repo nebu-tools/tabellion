@@ -87,7 +87,7 @@ enum Command {
         /// The content: JSON in the shape crates/nebu-docx/schema/content.json gives.
         #[arg(long, value_name = "FILE")]
         content: Option<PathBuf>,
-        /// The content: Typst source with headings, paragraphs and lists.
+        /// The content: a Typst file, evaluated with its show and set rules.
         #[arg(long, value_name = "FILE")]
         typst: Option<PathBuf>,
         /// Before the block the locator names.
@@ -348,11 +348,13 @@ fn insert(a: InsertArgs<'_>) -> Result<bool, String> {
             (path, content)
         }
         (None, Some(path)) => {
-            let text = std::fs::read_to_string(path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            let content =
-                tabellion_typst::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-            (path, content)
+            // Errors and warnings name the file and the line themselves.
+            let input = tabellion_typst::Input::file(path).map_err(|e| e.to_string())?;
+            let done = tabellion_typst::convert(&input).map_err(|e| e.to_string())?;
+            for w in &done.warnings {
+                eprintln!("warning: {w}");
+            }
+            (path, done.content)
         }
         _ => return Err("give exactly one of --content and --typst".to_string()),
     };

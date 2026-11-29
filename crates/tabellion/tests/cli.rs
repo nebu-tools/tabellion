@@ -344,7 +344,7 @@ fn insert_takes_typst_source() {
         assert!(text.contains(line), "{line}: {text}");
     }
     // What has no Word form is one line on stderr with status 3.
-    std::fs::write(&typ, "#table(columns: 2, [a])\n").unwrap();
+    std::fs::write(&typ, "#place(top)[Moved]\n").unwrap();
     let (code, _, err) = run(&["insert", SAMPLE, &out_s, "--typst", &typ_s]);
     assert_eq!(code, Some(3), "{err}");
     assert!(err.contains("has no Word form"), "{err}");
@@ -398,8 +398,8 @@ fn insert_takes_typst_math() {
     assert!(stdout.contains("inserted 2 blocks"), "{stdout}");
     let (_, text, _) = run(&["text", &out_s]);
     assert!(text.contains("The value x+1 grows."), "{text}");
-    // A table call has no math form.
-    std::fs::write(&typ, "$table(columns: 1, [a])$\n").unwrap();
+    // A drawing has no math form.
+    std::fs::write(&typ, "$#rect()$\n").unwrap();
     let (code, _, err) = run(&["insert", SAMPLE, &out_s, "--typst", &typ_s]);
     assert_eq!(code, Some(3), "{err}");
     assert!(err.contains("has no Word form"), "{err}");
