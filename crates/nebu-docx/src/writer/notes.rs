@@ -119,6 +119,7 @@ impl Session<'_> {
             para_ids,
             text: Role::FootnoteText,
             align: None,
+            decimal: None,
             place: "a footnote",
         };
         let reference = self.style_ref(doc, Role::FootnoteReference)?;

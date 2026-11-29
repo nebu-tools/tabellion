@@ -85,6 +85,7 @@ pub(crate) enum Place {
     Heading(String),
     Placeholder(String),
     Text(String),
+    Label(String),
 }
 
 fn checked(what: &str, s: &str) -> Result<String, Error> {
@@ -140,19 +141,33 @@ impl Locator {
     pub fn text(text: &str) -> Result<Locator, Error> {
         Ok(Locator(Place::Text(checked("text", text)?)))
     }
+
+    /// What a label names: the table under its caption, the picture over
+    /// its caption, or the labelled heading or equation. The label is the
+    /// name of the hidden bookmark `_Ref_<label>` that captions, headings
+    /// and numbered equations carry.
+    pub fn label(name: &str) -> Result<Locator, Error> {
+        let n = checked("label", name)?;
+        if n.chars().any(char::is_whitespace) {
+            return Err(Error::Invalid(format!(
+                "{name:?} is not a label; labels have no spaces"
+            )));
+        }
+        Ok(Locator(Place::Label(n)))
+    }
 }
 
 impl std::str::FromStr for Locator {
     type Err = Error;
     /// Reads `p:…`, `t:…`, `#…`, `bookmark:…`, `heading:…`,
-    /// `placeholder:…` or `text:…`.
+    /// `placeholder:…`, `text:…` or `label:…`.
     fn from_str(s: &str) -> Result<Locator, Error> {
         if s.starts_with("p:") || s.starts_with("t:") || s.starts_with('#') {
             return Ok(Locator::block(s.parse()?));
         }
         let Some((k, v)) = s.split_once(':') else {
             return Err(Error::Invalid(format!(
-                "{s:?} names no place; write p:ID, t:ID, #INDEX, bookmark:NAME, heading:TEXT, placeholder:NAME or text:TEXT"
+                "{s:?} names no place; write p:ID, t:ID, #INDEX, bookmark:NAME, heading:TEXT, placeholder:NAME, text:TEXT or label:NAME"
             )));
         };
         match k {
@@ -160,9 +175,10 @@ impl std::str::FromStr for Locator {
             "heading" => Locator::heading(v),
             "placeholder" => Locator::placeholder(v),
             "text" => Locator::text(v),
+            "label" => Locator::label(v),
             "block" => Ok(Locator::block(v.parse()?)),
             _ => Err(Error::Invalid(format!(
-                "{k:?} is not a kind of place; use bookmark, heading, placeholder or text"
+                "{k:?} is not a kind of place; use bookmark, heading, placeholder, text or label"
             ))),
         }
     }
@@ -176,6 +192,7 @@ impl fmt::Display for Locator {
             Place::Heading(t) => write!(f, "the heading {t:?}"),
             Place::Placeholder(n) => write!(f, "the placeholder {{{{{n}}}}}"),
             Place::Text(t) => write!(f, "the text {t:?}"),
+            Place::Label(n) => write!(f, "the label {n:?}"),
         }
     }
 }

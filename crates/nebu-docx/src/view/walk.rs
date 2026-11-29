@@ -486,8 +486,25 @@ pub(crate) fn walk(
             }
             Role::Math => {
                 let t = math_text(tree, child)?;
-                let p = st.piece(true);
-                st.shared.pieces.push_text(&t, p);
+                // An inserted or deleted equation holds its math elements
+                // in `w:ins` or `w:del`: their text takes that revision.
+                for (part, change) in math_parts(tree, child)? {
+                    let text = math_text(tree, part)?;
+                    if let Some(k) = change {
+                        st.push_change(Change {
+                            kind: k,
+                            node: part,
+                        });
+                        sink.event(&st, Event::Start(Kind::Change, part))?;
+                        let p = st.piece(true);
+                        st.shared.pieces.push_text(&text, p);
+                        sink.event(&st, Event::End(Kind::Change, part))?;
+                        st.pop_change();
+                    } else {
+                        let p = st.piece(true);
+                        st.shared.pieces.push_text(&text, p);
+                    }
+                }
                 sink.event(&st, Event::Math(&t))?;
                 None
             }
@@ -794,6 +811,31 @@ pub(crate) fn choose(tree: &Tree, ac: NodeId) -> Result<Option<NodeId>, Error> {
         }
     }
     Ok(fallback)
+}
+
+/// The parts of an equation in order, each with the revision that holds
+/// it: the children of each `m:oMath`, where a `w:ins` or `w:del` around
+/// math elements is one part.
+fn math_parts(tree: &Tree, n: NodeId) -> Result<Vec<(NodeId, Option<RevisionKind>)>, Error> {
+    let maths: Vec<NodeId> = if tree.is(n, Some(M), "oMath")? {
+        vec![n]
+    } else {
+        tree.elements(n)?
+            .filter(|&c| tree.is(c, Some(M), "oMath").unwrap_or(false))
+            .collect()
+    };
+    let mut out = Vec::new();
+    for m in maths {
+        for c in tree.elements(m)? {
+            let change = if tree.is(c, Some(W), "ins")? || tree.is(c, Some(W), "del")? {
+                change_kind(tree, c)?
+            } else {
+                None
+            };
+            out.push((c, change));
+        }
+    }
+    Ok(out)
 }
 
 /// The text of an equation: its `m:t` elements.

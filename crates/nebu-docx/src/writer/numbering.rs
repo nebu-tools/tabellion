@@ -363,6 +363,7 @@ impl Session<'_> {
                     crate::content::Align::Center => "center",
                     crate::content::Align::Right => "right",
                     crate::content::Align::Justify => "both",
+                    crate::content::Align::Decimal => "right",
                 };
                 props.push(("jc", format!("<w:jc w:val=\"{v}\"/>")));
             }

@@ -154,6 +154,20 @@ pub enum Align {
     Center,
     Right,
     Justify,
+    /// On the decimal mark, for numbers in a table cell: the writer gives
+    /// the cell's paragraphs a decimal tab stop, at the same place for
+    /// every such cell of a column. Outside a cell it is right alignment.
+    Decimal,
+}
+
+/// How a table style aligns the numbers of a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberAlign {
+    /// Right-aligned.
+    Right,
+    /// On the decimal mark.
+    Decimal,
 }
 
 /// Vertical alignment in a cell.
@@ -560,6 +574,11 @@ pub struct TableStyleDef {
     /// The look of the first column, for tables that ask for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_column: Option<RowLook>,
+    /// How the cells of body rows that hold a number and give no
+    /// alignment of their own are aligned. Without it they keep the
+    /// style's alignment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<NumberAlign>,
 }
 
 /// The outer and inner borders of a table.
@@ -627,4 +646,4 @@ fn is_one(n: &usize) -> bool {
     *n == 1
 }
 
-pub(crate) use check::{RAW_PREFIXES, check_label, grid};
+pub(crate) use check::{Grid, RAW_PREFIXES, check_label, grid};

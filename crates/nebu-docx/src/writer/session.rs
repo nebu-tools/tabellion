@@ -53,6 +53,9 @@ pub(crate) struct Ctx {
     pub text: Role,
     /// The alignment of the cell the paragraphs are in.
     pub align: Option<crate::content::Align>,
+    /// Where a decimal tab stop stands in the cell, in twips, for
+    /// paragraphs aligned on the decimal mark.
+    pub decimal: Option<i64>,
     /// What the place is called in an error.
     pub place: &'static str,
 }
@@ -406,6 +409,7 @@ pub(crate) fn run(
                 }
             },
             align: None,
+            decimal: None,
             place: t.name(),
         };
         let mut xml = String::new();
@@ -417,7 +421,7 @@ pub(crate) fn run(
             .parse_fragment(&xml, crate::content::RAW_PREFIXES)?;
         pending.push((t, nodes, para_ids));
     }
-    put(doc, &pending, &mut s.ids)?;
+    put(doc, &pending, &mut s.ids, opts.track.as_ref())?;
     out.nodes = pending.into_iter().map(|(_, n, _)| n).collect();
     out.renumbered = super::fields::update(doc, &s, &out.nodes, &deleted)?;
     out.roles = s.book.sources();
@@ -439,15 +443,21 @@ pub(crate) fn run(
 /// of each container, so that many places cost no more than one. A
 /// container that must end with a paragraph (a cell, a note, a header, a
 /// text box) gets an empty one if the new blocks leave it without.
+///
+/// With a track record, a replaced block stays as a tracked deletion and
+/// the new blocks follow it as a tracked insertion.
 fn put(
     doc: &mut Document,
     pending: &[(&Target, Vec<NodeId>, bool)],
     ids: &mut Ids,
+    track: Option<&super::Track>,
 ) -> Result<(), Error> {
     type Edits = HashMap<NodeId, (Vec<NodeId>, Vec<NodeId>, bool)>;
     type Group = ((String, NodeId), Edits, Vec<NodeId>, bool);
     let mut groups: Vec<Group> = vec![];
     let mut index: HashMap<(String, NodeId), usize> = HashMap::new();
+    let mut replaced: HashSet<(String, NodeId)> = HashSet::new();
+    let mut marked: Vec<(String, NodeId)> = vec![];
     for (t, nodes, para_ids) in pending {
         let key = (t.part.clone(), t.container);
         let g = *index.entry(key.clone()).or_insert_with(|| {
@@ -459,14 +469,24 @@ fn put(
             Anchor::Before(a) => edits.entry(a).or_default().0.extend(nodes),
             Anchor::After(a) => edits.entry(a).or_default().1.extend(nodes),
             Anchor::Replace(a) => {
-                let e = edits.entry(a).or_default();
-                if e.2 {
+                if !replaced.insert((t.part.clone(), a)) {
                     return Err(Error::Invalid("two places replace the same block".into()));
                 }
-                e.0.extend(nodes);
-                e.2 = true;
+                let e = edits.entry(a).or_default();
+                if track.is_some() {
+                    e.1.extend(nodes);
+                    marked.push((t.part.clone(), a));
+                } else {
+                    e.0.extend(nodes);
+                    e.2 = true;
+                }
             }
             Anchor::Append => appends.extend(nodes),
+        }
+    }
+    if let Some(track) = track {
+        for (part, node) in &marked {
+            super::revise::mark_deleted(doc.xml(part)?, *node, track, ids)?;
         }
     }
     for ((part, container), edits, appends, para_ids) in groups {
