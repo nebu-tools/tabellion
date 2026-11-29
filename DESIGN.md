@@ -177,10 +177,10 @@ Suite that apply to such a parser (XML 1.0 fifth edition and Namespaces
 
 No input may make the engine panic. Every malformed file gives an error
 that says what is wrong and where. Tests feed the engine truncated and
-damaged archives, zip bombs, deep nesting and malformed XML, and six fuzz
-targets in `fuzz/` run opening, parsing, random edit sequences, every
-view, the reader of the content model's JSON form and the writer on
-random bytes. Content to write is untrusted input too, with limits of its
+damaged archives, zip bombs, deep nesting and malformed XML, and seven
+fuzz targets in `fuzz/` run opening, parsing, random edit sequences, every
+view, the reader of the content model's JSON form, the writer and the
+Typst mapping on random bytes. Content to write is untrusted input too, with limits of its
 own (see "Writing content").
 
 ### The document model
@@ -278,8 +278,11 @@ story) and gives what a reader needs (text, cells, codes, authors).
   with their text, including those a section takes over from the one before.
 - `Views::locate()` finds the one block a `Locator` names: a block id, the
   block where a bookmark starts (names compare without case, as in Word),
-  a heading by its text, the paragraph that holds `{{name}}`, or the block
-  whose text contains a string. Every kind goes through one function that
+  a heading by its text, the paragraph that holds `{{name}}`, the block
+  whose text contains a string, or what a label names (`label:tab-sites`:
+  the table under its caption, the picture over its caption, or the
+  labelled heading or equation). `Views::labelled()` gives all the blocks
+  of a label: a caption and what it captions. Every kind goes through one function that
   collects all matches; none or more than one is `Error::Invalid`, which
   names the candidates' ids. A `Locator` is made only by parsing or by
   constructors that refuse an empty or malformed name.
@@ -685,10 +688,28 @@ insertion whose numbers change. Taking out what an insertion added gives
 back the bytes of the part of the place when it numbered nothing again;
 what it added to other parts stays.
 
-Two things the writer does not do yet: insert as a tracked change
-(`WriteOptions::track`), which comes with the editing calls, and update all
-field results after a write (see "Fields"), which comes with the fields
-update; until then the writer updates the `SEQ` and `REF` fields above.
+**Tracked changes.** With `WriteOptions::track`, an author and a date,
+the content goes in as Word writes an insertion with changes tracked:
+each run, and each bookmark of a label, in its own `w:ins`, the runs of a
+hyperlink or a field inside it, the math elements of an equation in
+`w:ins` inside `m:oMath`, every paragraph mark and every table row marked
+inserted. A block that `Place::Replace` replaces stays where it was as a
+tracked deletion: its runs in `w:del` with their text as `w:delText`,
+its equations' elements in `w:del`, its paragraph marks and rows marked
+deleted; the new blocks follow it. `revise::settle` accepts or rejects
+these with the text: a row inserted and rejected, or deleted and
+accepted, goes, and a table without rows with it; such a paragraph mark
+joins its paragraph to the next one, as in Word, and a paragraph left
+empty goes; a hyperlink, field or equation left empty goes too. Tests
+insert every kind of block tracked and replace a paragraph, a
+placeholder and a table, and check that the result is valid, that the
+views read it back with the author and date, that the text with the
+revisions rejected is the document as it was, and that settling either
+way leaves a valid document without revisions and with the text the
+revisions promised (`crates/nebu-docx/tests/track.rs`).
+
+The writer updates the `SEQ` and `REF` fields above; the other fields
+Word updates come with the fields update (see "Fields").
 
 ### Public interface
 
@@ -754,13 +775,15 @@ their styles came from, the styles added, the table styles used, the
 labels with their bookmarks, and the number of fields outside the
 insertion whose results changed.
 
-The editing calls and the fields update come next:
+The editing calls and the fields update:
 
 ```rust
-let opts = WriteOptions { track: Some(Revision::now("Analyst")), ..opts };   // tracked insertion
-revise::replace_in_paragraph(&mut doc, para, "old", "new", Some(&rev))?;
+let opts = WriteOptions { track: Some(Track::now("Analyst")), ..opts };    // tracked insertion
+revise::replace_in_paragraph(&mut doc, para, "old", "new", Some(&track))?;
+revise::replace_all(&mut doc, &paragraphs, "old", "new", Some(&track))?;   // reports refusals
 revise::settle(&mut doc, /* accept */ true, Some("Analyst"))?;
-fields::update(&mut doc)?;
+doc.update_fields()?;                                                       // SEQ and plain REF
+let span: Vec<&Block> = doc.views()?.labelled("tab-sites")?;                // caption and table
 ```
 
 The tree is public so that other tools can do what the high-level calls do
@@ -786,9 +809,9 @@ another tree. The document views add `Invalid` (a place that matches
 nothing or several blocks, a locator or option that names nothing), and
 the writer uses it for content that cannot be written: JSON that is not
 content, with its path, a ragged table, an unknown label or style, and
-content a place does not allow. The editing calls will add
-`ForeignRevision` (another author's pending change in the target, with
-the authors' names).
+content a place does not allow. The editing calls add `ForeignRevision`
+(another author's pending change in the target, with the authors'
+names).
 
 ## The command line
 
@@ -870,8 +893,10 @@ An error is one line on standard error, never a backtrace.
 Without one it appends at the end. `--content FILE` reads the content
 model's JSON form, and pictures it gives as files are read relative to
 the JSON file; it prints the number of blocks inserted, the styles added
-and the labels written. `--typst` and `--author` come with the Typst
-mapping and the tracked insertion.
+and the labels written. `--typst FILE` reads a Typst file instead, with
+its pictures and imports relative to it, and prints Typst's warnings on
+standard error; `--author NAME` writes the content as a tracked
+insertion.
 
 `apply` takes the operations format, a JSON list of changes:
 
@@ -932,33 +957,72 @@ place and the position:
 | `replacing(block = "t:3F2A11C0")` | Instead of the place. |
 
 `before()`, `after()` and `replacing()` name the place with exactly one of
-`heading`, `bookmark`, `block`, `placeholder` or `text`.
+`heading`, `bookmark`, `block`, `placeholder`, `text` or `label`. A label
+names what a caption captions together with its caption, or a labelled
+heading or equation (`Views::labelled`): `before(label = "tab-sites")`
+goes before the caption, `after()` after the table, and `replacing()`
+replaces both.
+
+Every function that writes content also takes `author` and `date`: with
+an author, the content is a tracked change by that person, at that date
+(UTC; now by default). Every kind of insertion is tracked, and a block
+that `replacing()` replaces stays as a tracked deletion.
 
 | Function | Effect |
 | --- | --- |
 | `open_docx(path)` | Open a template or document. |
 | `save_docx(doc, path)` | Write it. Untouched parts stay byte-identical. |
 | `end()`, `before(...)`, `after(...)`, `replacing(...)` | A place and a position for `at`. |
-| `add_table(doc, data, style, at, caption, label, digits, author)` | A data frame as a Word table. |
-| `add_plot(doc, plot, width, height, dpi, caption, label, alt, at, …)` | A ggplot object or a base-graphics function as a figure. |
-| `add_typst(doc, source, at, author)` | Typst source, often built with `sprintf` or `glue`, as Word content. |
-| `add_text(doc, markdown, at, …)` | Markdown as Word content. |
-| `replace_text(doc, find, with, at, author)` | A tracked text replacement. |
-| `set_cells(doc, label_or_block, data, author)` | New values in an existing table, cell by cell, tracked. |
-| `fill_fields(doc, ...)` | Cover-page and header fields named in the pack. |
-| `table_style(name, header, band_fill, top, bottom, inside_h, …)` | A table style defined in R. |
+| `add_table(doc, data, style, at, caption, label, digits, na, decimal_mark, big_mark, align, widths, header, first_column, author, date)` | A data frame as a Word table. |
+| `add_typst(doc, source, at, author, date, dir)` | Typst source, often built with `sprintf` or `paste`, or a `typst_file()`, as Word content. |
+| `add_paragraph(doc, ..., style, align, at, author, date)`, `add_heading(doc, ..., level, label, …)`, `add_list(doc, items, ordered, …)`, `add_page_break(doc, …)` | Native content; text is strings and the pieces `bold()`, `italic()`, `underline()`, `strike()`, `code()`, `ref()`, `link()` and `footnote()`. |
+| `add_image(doc, path, caption, label, alt, width, height, fallback, …)` | A picture, a figure with a caption. |
+| `add_plot(doc, plot, width, height, dpi, caption, label, alt, …)` | A ggplot object or a base-graphics function as a figure. |
+| `replace_text(doc, find, with, at, author, date)` | A literal text replacement, tracked with an author. |
+| `set_cells(doc, target, data, header, digits, na, author, date)` | New values in an existing table, cell by cell, tracked. |
+| `fill_fields(doc, ..., .author, .date)` | `{{name}}` placeholders in every story, filled with text. |
+| `table_style(name, font, size, header, band_fill, first_column, top, bottom, left, right, inside_h, inside_v, padding, numbers)` | A table style defined in R. |
 | `typst_table_style(file_or_source, name)` | A table style defined in Typst. |
-| `rule(width, color)` | A border line for a table style. |
-| `docx_blocks(doc)` | Blocks as a data frame: id, kind, style, level, text. |
-| `docx_tables(doc)` | All tables as data frames, with typed columns. |
-| `docx_text(doc)`, `docx_revisions(doc)`, `docx_comments(doc)` | Reading back. |
+| `rule(width, color, style)` | A border line for a table style. |
+| `docx_blocks(doc)` | Blocks as a data frame: id, kind, style, style name, level, text. |
+| `docx_tables(doc, header, convert)` | All tables as data frames, with typed columns. |
+| `docx_text(doc, revisions)`, `docx_fields(doc)`, `docx_comments(doc)`, `docx_revisions(doc)`, `docx_images(doc)`, `docx_styles(doc)` | Reading back. |
 | `accept_revisions(doc, author)`, `reject_revisions(doc, author)` | Settle revisions. |
+| `update_fields(doc)` | Recompute `SEQ` and `REF` results. |
 
-`style` in `add_table` takes the name of a table style the document has (for
-example one the template defines), or a definition from `table_style()` or
-`typst_table_style()`. Captions are real `SEQ` fields and labels real
-bookmarks, so `@tab-counts` in later Typst or `ref("tab-counts")` in later R
-text becomes a `REF` field that Word updates.
+`style` in `add_table` takes the name of a table style the document has, as
+Word shows it (for example one the template defines), or a definition from
+`table_style()` or `typst_table_style()`. A name the document does not have
+is an error that lists the table styles it has. Captions are real `SEQ`
+fields and labels real bookmarks, so `@tab-counts` in later Typst or
+`ref("tab-counts")` in later R text becomes a `REF` field that Word
+updates.
+
+Each column of a data frame becomes text by its type: numbers with
+`digits` decimals, or the decimals the column needs, the same for every
+row, as `format()` gives them, with `decimal_mark` and `big_mark`;
+integers as they are; logical values as `TRUE` and `FALSE`; dates as
+`2026-06-30` and date-times as `2026-06-30 09:15`; factors as their
+labels; text as it is; list columns element by element, each one value or
+`NULL`; missing values as `na`. Numbers align right, or on the decimal
+mark when the style definition says `numbers = "decimal"`, for which the
+writer gives each such cell a decimal tab stop at one place per column;
+logical values are centred and the rest aligned left. Nested data frames,
+matrices and list elements with several values are errors that name the
+column and the row. `docx_tables()` reads tables back with the first row as
+names and each column in the type its text reads as.
+
+Everything crosses to the engine in the content model's JSON form, except
+the cells of a data frame, which go as character vectors, so a large table
+costs no JSON. Each entry point returns `list(ok = value)` or
+`list(error = kind, message = text)`, and the R side raises the second as a
+condition of class `tabellion_error_<kind>` and `tabellion_error`, with the
+engine's message: `invalid`, `io`, `not_docx`, `typst`, `typst_unsupported`,
+`style`, `foreign_revision`, `limit`, `xml`, `unsupported`, `package` and
+`internal`. A panic is caught at the same seam and becomes `internal`, so no
+failure ends the R session; a test calls an entry point that panics on
+purpose. Typst's warnings and cells `set_cells` could not change are R
+warnings of class `tabellion_warning`.
 
 A script for a field survey report:
 
@@ -989,7 +1053,7 @@ add_table(doc, counts, style = compact, digits = 2,
 field <- table_style("Field Green",
   header = list(fill = "#385723", color = "#FFFFFF", bold = TRUE),
   band_fill = "#E2EFDA", top = rule(1, "385723"), bottom = rule(1, "385723"),
-  inside_h = rule(0.25, "A9D08E"))
+  inside_h = rule(0.25, "A9D08E"), numbers = "decimal")
 add_table(doc, counts, style = field, digits = 1,
           at = before(heading = "Methods"),
           caption = "Breeding pairs by site, style defined in R", label = "tab-r")
@@ -1001,7 +1065,7 @@ add_plot(doc, function() barplot(counts$Pairs, names.arg = counts$Site),
 best <- counts$Site[which.max(counts$Pairs)]
 add_typst(doc, sprintf(
   "The most breeding pairs were counted at *%s* (%s). @tab-template, @tab-typst and @tab-r show the same counts in three styles; @fig-pairs plots them.",
-  best, format(max(counts$Pairs), digits = 3)),
+  typst_escape(best), format(max(counts$Pairs), digits = 3)),
   at = before(heading = "Methods"))
 
 # A tracked change by a named author.
@@ -1020,11 +1084,13 @@ Table 3 show the same counts in three styles; Figure 1 plots them." The
 numbers come from the engine's field update and are what Word shows after
 its own update.
 
-Number formatting belongs to the pack (`[numbers]`: decimal mark, thousands
-mark, text for missing values, interval and p-value forms), so `add_table`
-and the Typst helpers format numbers the same way. Packages that format
-tables already (gt, flextable) can hand their result over as a content-model
-table later; it is not needed for the first release.
+Number formatting will belong to the pack (`[numbers]`: decimal mark,
+thousands mark, text for missing values, interval and p-value forms), so
+`add_table` and the Typst helpers format numbers the same way; until packs
+exist, `add_table` takes them as arguments. Markdown through `add_text()`
+comes with the Markdown conversion. Packages that format tables already
+(gt, flextable) can hand their result over as a content-model table later;
+it is not needed for the first release.
 
 ## Typst as an authoring path
 
@@ -1039,8 +1105,40 @@ Show rules must apply. They are the normal way to style in Typst, and
 styling is what this path is for: a document that says
 `#show heading: set text(fill: blue)` or `#show "Ltd": [Limited]` must come
 out in Word as it does in Typst. So the mapping reads content after Typst
-has applied show rules and set rules, not the content as written. How to
-get that content is the first open question (see "Open questions").
+has applied show rules and set rules, not the content as written.
+
+`tabellion-typst` gets that content from Typst's own realisation. The
+source is evaluated with `typst-eval` into a module, and its content is
+realised with `typst-realize` in the inline mode (`RealizationKind::Par`),
+under a standard library whose table of built-in show rules is empty.
+Realisation then runs the document's own show rules, regular expression
+rules included, and the show-set rules of the elements, and hands over
+every element whole with its style chain: a heading as a heading, a
+footnote as a footnote, a table as a table. The mapping groups inline
+content into paragraphs itself, at paragraph breaks and around block
+elements, and realises the body of each element it enters (a strong
+element, a cell, a caption, a list item) the same way. Equations are
+realised in math mode, which resolves symbols. Realisation needs no
+fonts and no layout: the world has no fonts, layout is refused with an
+error, and an empty introspector stands for the document, so `context`
+expressions that query it get nothing.
+
+Marks are differences from a baseline: the library's text defaults, plus
+the styles an element sets for itself. A heading's own size and weight
+are thus left to the Word heading style, while a show rule's colour on
+headings becomes the colour of their runs.
+
+Tables come from the grid Typst resolves: realisation synthesises a
+table's `CellGrid`, with every cell in its final place, its spans, its fill
+and its stroke on each side, and the table's lines, whether they came
+from `x` and `y`, a fill or stroke function, a cell's own fields, or
+`table.hline` and `table.vline`. The mapping reads that grid.
+
+The source reads files only under a root: the directory of a file, or
+one the caller gives for source given as text; text alone reads none.
+The `tabellion` Typst package is built in as `@local/tabellion:0.1.0`; the
+same files (`crates/tabellion-typst/typst/tabellion`) can be copied into a
+local package directory so that Typst itself compiles the source.
 
 ### What maps to native Word structures
 
@@ -1074,27 +1172,36 @@ is.
 
 ### What does not, and what happens to it
 
-Nothing disappears without a warning. The mapping returns warnings with the
-source text of the element, and the R function raises them as R warnings.
+Nothing disappears without a word. The mapping returns warnings with the
+place in the source (file, line and column), and the R function raises them
+as R warnings; what would lose text is an error.
 
-- **Rendered as a picture:** drawings (`rect`, `circle`, `line`, `polygon`,
-  `curve`), `grid`, `stack`, `columns`, `rotate`, `scale`, `move`, `box` or
-  `block` with a fill, border or fixed size, and any other element without a
-  native form. Typst lays the element out on its own page and the engine
-  embeds the result as a PNG at about 290 pixels per inch, with the source
-  as alt text. A later version embeds SVG with a PNG fallback, which Word
-  2016 and later show sharply at any zoom.
-- **Left to Word's styles, with a warning:** vertical spacing (`v`),
-  paragraph spacing and indents set in Typst, page setup.
+- **An error that names the construct and its place:** drawings (`rect`,
+  `circle`, `line`, `polygon`, `curve`), `grid`, `stack`, `columns`,
+  `rotate`, `scale`, `move`, `place`, `hide`, `repeat`, `box` or `block`
+  with a fill, border or fixed size, `context` expressions, a column
+  break, a page reference, a footnote that repeats another, a PDF picture,
+  a gradient fill, a list that does not count from 1, a line break inside
+  an equation, and any other element without a native form. Rendering
+  such elements as pictures needs Typst's layout and fonts in the engine;
+  it comes later, behind a Cargo feature.
+- **Left to Word's styles, with a warning:** vertical spacing (`v`), the
+  gutter between table cells, a block quote (written in the body style, in
+  italics, until the writer has a role for the Quote style).
 - **Left out, with a warning:** `outline` (insert a Word table of contents,
   which Word fills), `bibliography` (the citation tool writes the reference
-  list), `place`, `hide`, `repeat`, and `context` expressions that depend on
-  layout.
+  list).
 - **Approximated, with a warning:** a reference's custom supplement (Word
-  shows the caption label), a link to a location in the document (kept as
-  text), left-side math scripts (placed on the right), a line break inside
-  an equation, a stroke that Word borders cannot draw (a dash pattern Word
-  lacks becomes the nearest one).
+  shows the caption label), a link to a location on a page (kept as
+  text), left-side math scripts (placed on the right), horizontal spacing
+  (a space), a relative picture size (the picture fits the text width),
+  a table footer (ordinary rows), headers after the first, a stroke that
+  Word borders cannot draw (a dash pattern Word lacks becomes the nearest
+  one, a width outside 0.25 to 6 points the nearest Word draws).
+
+Typst labels may hold characters Word's bookmark names do not; the mapping
+writes those as `-`, so `<tab:sites>` and `@tab:sites` become the label
+`tab-sites`.
 
 ## Table styles
 
@@ -1144,7 +1251,7 @@ add_table(doc, df, style = table_style("Field Green",
 ```
 
 ```typst
-#import "@tabellion": table-style, styled-table
+#import "@local/tabellion:0.1.0": table-style, styled-table
 
 #let compact = table-style(
   name: "Compact Data", font-size: 9pt,
@@ -1157,9 +1264,18 @@ add_table(doc, df, style = table_style("Field Green",
 ```
 
 `styled-table` draws the table in that look when the Typst is compiled to
-PDF, and marks it for tabellion, so the Typst preview and the Word result
-agree. Per-cell shading and borders from Typst are direct formatting on top
-of the style, as in Word.
+PDF, and marks it for tabellion with a `metadata` element labelled
+`<tabellion-table-style>` before the table, so the Typst preview and the
+Word result agree. The mapping gives the next table that style, reads its
+cells with the styles outside `styled-table`'s own set rules, and leaves
+the fills and lines that `styled-table` drew for Typst to the Word style.
+
+A definition may also say how numbers align: `numbers: "right"` or
+`"decimal"`. With `"decimal"`, the cells of body rows that hold a number
+and give no alignment of their own get a decimal tab stop, at one place
+for each column, so that the decimal marks line up; Word aligns text in
+a table cell at a decimal tab without a tab character. `add_table` in R
+applies the same rule to the columns of numbers.
 
 ## Packs
 
@@ -1393,9 +1509,10 @@ results that should show the time of opening, and `INCLUDETEXT` or
   paragraphs, and a table of n rows, and 4n may cost no more than five
   times n. Insertions at many places of one container cost one pass over
   its children.
-- Six fuzz targets run in CI for 30 seconds each: the four of the views
-  and the edits, `content` on the JSON reader, and `write`, which makes
-  content from the bytes and inserts it at a place the bytes choose.
+- Seven fuzz targets run in CI for 30 seconds each: the four of the views
+  and the edits, `content` on the JSON reader, `write`, which makes
+  content from the bytes and inserts it at a place the bytes choose, and
+  `typst`, which maps random Typst source.
 - Tables nested 2,000 deep, 3,000 nested fields, content controls, revisions
   and hyperlinks run on a thread with a 256 KiB stack; thousands of
   bookmarks open at once meet `max_total_size`; an absurd `gridSpan`, broken
@@ -1480,28 +1597,63 @@ it as before. Word reads the header rows of a table with vertically merged
 cells only through a selection, since such a table's rows cannot be
 reached one by one, so the script selects a cell of each row.
 
+Documents written from R are checked the same way. `corpus/r/build.R`
+writes five documents with the R package, from the sample template, with
+the invented authors and fixed dates: a table in the template's own style,
+a table in a style defined in R with numbers on the decimal mark, tables
+in a style defined in Typst through `add_table` and through
+`styled-table`, Typst content with headings, lists, a table and a picture
+as figures with captions, cross-references, a footnote, a link and
+equations, and tracked insertions of every kind with a tracked
+replacement, a text replacement and a cell change by a second author.
+`TABELLION_WRITTEN_DIR=corpus/r tools/word/written.sh` has Word read
+each; `written.ps1` reports, besides the above, every table cell's text,
+the tracked changes with author and date, and the number of equations.
+`crates/nebu-docx/tests/r_written.rs` checks, without Word, that each is
+valid against the schemas and saves unchanged as the same bytes, that
+Word opened it without repair or conversion, and that Word reports the
+table style of each table, every cell's text, every field's result before
+and after its update, the target of each cross-reference, the authors and
+dates of the tracked changes and the number of equations as written. An R
+test runs `build.R` again and compares the bytes, so the readings are of
+the code as it is. In CI the R tests keep every document they write
+(`TABELLION_R_OUT`), and the same Rust test checks those against the
+schemas.
+
 ## Installing the R package
 
 Users should not need a Rust toolchain.
 
 - **Binaries through R-universe.** R-universe builds packages with Rust for
   Windows, macOS (both architectures) and Linux, and serves binaries for the
-  current and previous R versions. The package is published there from this
-  repository; `install.packages("tabellion", repos = c("https://nebu-tools.r-universe.dev", getOption("repos")))`
-  installs a binary.
-- **Source builds.** The source tarball vendors all crates (`cargo vendor`,
-  compressed into `src/rust/vendor.tar.xz`) and builds offline, as CRAN
-  requires for Rust packages; `src/Makevars` and `Makevars.win` use the
-  vendored crates when the tarball has them and the workspace otherwise. In
-  this repository the package is a workspace member and shares the
-  workspace's target directory.
-- **Size.** The Typst compiler and its embedded fonts make the library large
-  (a release build with debug symbols is over 250 MB). Release builds strip
-  symbols and use `lto = "thin"`; fonts are needed only for elements that
-  become pictures and can move behind a Cargo feature that R-universe
-  enables, so a build without it still maps Typst content.
-- **Dependencies.** The R side uses only base R and jsonlite; extendr's list
-  conversions can replace jsonlite later.
+  current and previous R versions. It builds from the branch `r-universe`
+  of this repository, which `.github/workflows/r-package.yml` replaces on
+  every push to `main` with the staged release tree below, so R-universe's
+  source package is the self-contained one too; then
+  `install.packages("tabellion", repos = c("https://nebu-tools.r-universe.dev", getOption("repos")))`
+  installs a binary where R-universe has one and builds the source package
+  with a Rust toolchain where it has none. The universe lists the package
+  through an entry in the organisation's registry repository
+  (`nebu-tools/nebu-tools.r-universe.dev`, `packages.json`, with
+  `"branch": "r-universe"`), which lives outside this repository.
+- **Source builds.** `tools/stage-r.sh` stages a release copy: the package,
+  the two engine crates under `src/rust/local` (with the Typst package files
+  `tabellion-typst` includes), a standalone `rustlib` manifest with the
+  workspace's release profile, the workspace's lock file, and every crate
+  from crates.io vendored (`cargo vendor`, compressed into
+  `src/rust/vendor.tar.xz`), so it builds offline, as CRAN requires for
+  Rust packages. `src/Makevars.rust`, in portable make, builds that copy
+  offline and `--locked`; in this repository the package is a workspace
+  member and builds into the workspace's target directory, and the library
+  is copied to where the link line expects it. The workflow builds the
+  staged tarball with `R CMD build` and runs `R CMD check` on it, with
+  network access to crates.io turned off, on Linux, macOS and Windows for
+  the current and the previous R, and fails on a warning or a note.
+- **Size.** The Typst compiler makes the library large. Release builds strip
+  symbols and use `lto = "thin"`; the R library is about 80 MB on Linux. No
+  fonts are linked: the mapping needs none.
+- **Dependencies.** The R side uses base R, jsonlite, methods, grDevices and
+  utils; testthat, knitr and rmarkdown for the tests and the vignette.
 
 ## Performance
 
@@ -1519,6 +1671,8 @@ core of a current desktop:
 | Field update over the whole body | < 100 ms |
 | Write after the change | < 50 ms |
 | Insert 300 chapters (headings, tables, captions, references, footnotes, lists) | < 1 s |
+| `add_table` from R, a data frame of 10,000 rows by 10 columns, into the sample template | < 1 s |
+| `add_table` from R, a data frame of 20 rows by 5 columns, into a document of 500 tables | < 300 ms |
 
 For comparison, officer 0.7.8, the R package for Word documents, reads the
 same document with `read_docx` in 0.21 s and writes it with `print` in
@@ -1542,6 +1696,24 @@ numbered list (2,100 blocks, giving a `document.xml` of 1.7 MB), takes 63
 to 74 ms into the sample template, the median of five runs
 (`cargo run --release -p nebu-docx --example chapters -- samples/report-template.docx 300`),
 on the same machine with the load average near 20.
+
+From R, measured with `Rscript tools/bench-r.R` on the same machine with
+the load average between 3 and 8, each the median of five runs:
+`add_table` with a data frame of 10,000 rows by 10 columns of every column
+type (text, integers, numbers, dates, factors) into the sample template
+takes 0.51 s, and saving the result 0.29 s. One more table of 20 rows by 5
+columns with a caption into a document of 500 such tables takes 284 ms,
+and saving that document 0.23 s. Each insertion reads the views of the
+whole document again, since the edit before changed it, and copies its
+trees to put them back on an error, so 500 calls into one document cost
+64 s in all, quadratic in the number of calls.
+`cargo run --release -p nebu-docx --example tables -- samples/report-template.docx 300`
+times the same in Rust: at 300 tables a call costs about 147 ms, of
+which 87 ms are the views, 27 ms the copy, 22 ms the field update and
+11 ms the scan for free ids. Keeping the views across an insertion, by
+updating them for the blocks written, and copying only the parts an
+insertion changes, would make each call cost in proportion to what it
+writes; both are left for later.
 
 A `tabellion bench` command is planned: it will measure each step as the
 median of several runs in one process, reading the file from disk each
@@ -1569,31 +1741,11 @@ numbers.
 
 ## Open questions
 
-**How Typst content is realised.** Show rules apply during realisation,
-which turns content into styled elements. The lead to examine is to call
-Typst's own realisation, as Typst's HTML export does: the `typst-realize`
-crate exports `realize`, which takes a `RealizationKind` (`Fragment` for
-nested content) and returns the content as a flat list of elements, each
-with its style chain, after show rules have run; `typst-html` calls it for
-its document and for every nested fragment. The mapping would then walk that
-output in place of the content as written, and recurse into containers as
-`typst-html` does. To settle: whether the HTML target's rules are the right
-ones for Word (they keep figures, footnotes and references as elements,
-which Word needs, but some elements may realise into HTML-specific forms),
-which elements must stay opaque so that the mapping sees them whole (math,
-tables, figures, references), and what it costs.
-
-**How Typst tables are resolved.** `typst-library` resolves a table into a
-grid in `layout::grid::resolve::table_to_cellgrid`, which returns a
-`CellGrid`: an entry per grid position (a cell with its fill, column span,
-row span and stroke per side, or a reference to the cell it is merged with),
-the horizontal and vertical lines, and the header and footer rows. Mapping
-from that grid gives explicit positions, fill functions, strokes,
-`table.hline` and `table.vline` already resolved per cell, as Typst itself
-draws them. To settle: how to call it outside layout (it needs an `Engine`
-and the table's style chain, which realisation provides), and how Typst's
-stroke priorities between adjacent cells translate to Word's border
-conflict rules.
+The questions how Typst content is realised and how its tables are
+resolved are settled; "Typst as an authoring path" describes the answers.
+How Typst's stroke priorities between adjacent cells translate to Word's
+border conflict rules stays open: the mapping writes each cell's resolved
+strokes and lets Word resolve the shared edges.
 
 **When Word restarts a sequence.** Word restarts a `SEQ … \s 1` sequence
 after each Heading 1, but some templates show no restart, apparently because

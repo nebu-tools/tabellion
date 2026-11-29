@@ -8,9 +8,9 @@ and every XML node outside an edit keeps its exact bytes.
 
 <br clear="right">
 
-Tabellion is being rebuilt as a Rust engine with a command line and an R
-package. [DESIGN.md](DESIGN.md) describes the whole tool. This repository
-holds the first part of it.
+Tabellion is a Rust engine with a command line and an R package.
+[DESIGN.md](DESIGN.md) describes the whole tool; this file says what
+works today.
 
 ## What works today
 
@@ -60,8 +60,67 @@ footnotes part, pictures into media parts, and tables get a table style
 the content defines or the document has. Every other part and every XML
 node outside the insertion keep their exact bytes. Each document the tests
 write is valid against the ECMA-376 schemas, and a set of them is checked
-in Word (see [`corpus/written/`](corpus/written)). Tracked insertion and
-the update of all fields come next.
+in Word (see [`corpus/written/`](corpus/written)).
+
+Content can go in as a tracked change by a named author and date: every
+run of it inside `w:ins`, its paragraph marks and table rows marked
+inserted, and a block it replaces kept as a tracked deletion. Tracked
+replacement of literal text works in every story but comments. Accepting
+or rejecting settles insertions, deletions and moves, paragraph marks and
+table rows, of one author or of all, and leaves a valid document. The
+engine recomputes `SEQ` and plain `REF` field results without Word; the
+other fields Word updates (DESIGN.md, "Fields") come later.
+
+### Typst
+
+`tabellion-typst` evaluates Typst source with Typst's own crates and maps
+the result to the content model, after the source's show and set rules
+have run. Headings, paragraphs with their marks and colours, lists,
+tables from the grid Typst resolves (spans, fills, strokes, header rows),
+figures with captions and labels, pictures, footnotes, links,
+cross-references and math (as Office Math) have Word forms. What has
+none is an error that names the construct, the file, the line and the
+column; vertical spacing, outlines and bibliographies are left to Word
+with a warning. The `tabellion` Typst package, built in as
+`@local/tabellion:0.1.0` ([`crates/tabellion-typst/typst/tabellion`](crates/tabellion-typst/typst/tabellion)),
+has `table-style` and `styled-table`, so Typst and Word share table
+styles.
+
+### The R package
+
+[`r/tabellion`](r/tabellion) is the R interface. It opens a template,
+adds data frames as tables in a style of the template, of R or of Typst,
+adds Typst, paragraphs, headings, lists, pictures, plots and page breaks
+at a place found by heading, bookmark, block id, placeholder, text or
+caption label, tracks changes by author and date, accepts and rejects
+them, and reads blocks, tables (as typed data frames), text, fields,
+comments, revisions, pictures and styles back. Errors are R conditions
+with a class per kind. The vignette `report` walks through a whole
+report.
+
+```r
+library(tabellion)
+doc <- open_docx("samples/report-template.docx")
+fill_fields(doc, author = "A. Lark", date = "30 June 2026")
+counts <- data.frame(Site = c("North", "East"), Visits = c(12L, 9L), Pairs = c(41.5, 33))
+add_table(doc, counts, style = "Report Table", caption = "Breeding pairs by site",
+          label = "tab-pairs", at = "results")
+add_typst(doc, "As @tab-pairs shows, the north site held the most pairs.",
+          at = after(label = "tab-pairs"), author = "P. Tanager")
+save_docx(doc, "survey.docx")
+docx_tables(open_docx("survey.docx"))[[1]]
+```
+
+Install it from the repository with a Rust toolchain:
+
+```sh
+R CMD INSTALL r/tabellion
+```
+
+`tools/stage-r.sh` makes a release copy with every crate vendored, which
+builds offline; `.github/workflows/r-package.yml` checks that copy on
+Linux, macOS and Windows for the current and the previous R and publishes
+it to the branch `r-universe` for R-universe, which builds binaries.
 
 ### The command line
 
@@ -237,6 +296,15 @@ The method follows the survey guide; the counts are above.
 Methods
 Describe the survey sites, the counting method and the data here.
 ```
+
+`tabellion insert` also takes `--typst FILE`, a Typst file, and
+`--author NAME`, which writes the content as a tracked insertion.
+`tabellion fields IN OUT` recomputes `SEQ` and plain `REF` results.
+`tabellion tables FILE DIR` and `tabellion images FILE DIR` write each
+table as a CSV file and each embedded picture as a file. `tabellion
+accept IN OUT` and `tabellion reject IN OUT` settle tracked changes, of
+one `--author` or of all; `replace --author NAME` tracks its change. `tabellion bench FILE --find TEXT --with TEXT`
+times a replacement without writing anything.
 
 `tabellion roundtrip IN OUT` opens a document, saves it unchanged and checks
 that the copy is the same file, byte for byte:
