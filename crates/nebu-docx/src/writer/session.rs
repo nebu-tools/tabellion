@@ -524,6 +524,36 @@ impl SessionState {
         for (p, _) in items {
             targets.push(place::resolve(doc, &self.stories, *p)?);
         }
+        // Check content-control protection before any mutation.
+        for t in &targets {
+            let tree = doc.xml(&t.part)?;
+            match t.anchor {
+                Anchor::Replace(node) => {
+                    super::protect::check_node_edit(
+                        tree,
+                        node,
+                        &opts.protected_prefixes,
+                        opts.allow_protected,
+                    )?;
+                }
+                Anchor::Before(node) | Anchor::After(node) => {
+                    super::protect::check_sibling_insert(
+                        tree,
+                        node,
+                        &opts.protected_prefixes,
+                        opts.allow_protected,
+                    )?;
+                }
+                Anchor::Append => {
+                    super::protect::check_sibling_insert(
+                        tree,
+                        t.container,
+                        &opts.protected_prefixes,
+                        opts.allow_protected,
+                    )?;
+                }
+            }
+        }
         // A place inside a subtree another place replaces would be written
         // into the detached subtree.
         for (i, a) in targets.iter().enumerate() {

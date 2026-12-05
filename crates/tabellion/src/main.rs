@@ -3,6 +3,7 @@
 mod bounded;
 mod inspect;
 mod layout;
+mod pack_cli;
 
 #[global_allocator]
 static ALLOC: tabellion_typst::memory::Counting = tabellion_typst::memory::Counting;
@@ -10,7 +11,7 @@ static ALLOC: tabellion_typst::memory::Counting = tabellion_typst::memory::Count
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use nebu_docx::{Document, Revisions, TextOptions};
 
 /// Exit codes. Usage errors exit with 2, from the argument parser.
@@ -284,6 +285,72 @@ enum Command {
         /// Only revisions by this author.
         #[arg(long, value_name = "AUTHOR")]
         author: Option<String>,
+        /// Print the report as JSON for programs.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fill a template's fields and content slots, optionally using a pack.
+    ///
+    /// Replaces --set KEY=VALUE fields across cover, body, headers and footers
+    /// (as the pack defines, or {{KEY}} by default), fills repeatable --at SLOT
+    /// placeholders with paired --typst or --content files, updates fields, and
+    /// runs pack checks.
+    Fill {
+        /// The template document to read.
+        input: PathBuf,
+        /// Where to write the filled document.
+        output: PathBuf,
+        /// Pack TOML file describing template styles, fields, captions and checks.
+        #[arg(long, value_name = "FILE")]
+        pack: Option<PathBuf>,
+        /// Set a template field (KEY=VALUE); repeatable.
+        #[arg(long = "set", value_name = "KEY=VALUE")]
+        set: Vec<String>,
+        /// Placeholder slot name to fill (paired in order with --typst or --content); repeatable.
+        #[arg(long = "at", value_name = "SLOT")]
+        at: Vec<String>,
+        /// Typst file to fill the paired --at slot; repeatable.
+        #[arg(long = "typst", value_name = "FILE")]
+        typst: Vec<PathBuf>,
+        /// Content JSON file to fill the paired --at slot; repeatable.
+        #[arg(long = "content", value_name = "FILE")]
+        content: Vec<PathBuf>,
+        /// Track changes by this author.
+        #[arg(long, value_name = "AUTHOR")]
+        author: Option<String>,
+        /// Track changes using --author or the pack's [tracking].author.
+        #[arg(long)]
+        track: bool,
+        /// Allow editing protected content controls and protected pack kinds.
+        #[arg(long)]
+        allow_protected: bool,
+        /// Fail and write nothing if pack checks report any findings.
+        #[arg(long)]
+        strict: bool,
+        /// Stop Typst evaluation after this many seconds (exit status 4).
+        #[arg(long, value_name = "SECONDS")]
+        timeout: Option<f64>,
+        /// Stop Typst evaluation when it holds more than this many megabytes (exit status 5).
+        #[arg(long, value_name = "MB")]
+        max_memory: Option<u64>,
+        /// Print the report as JSON for programs.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply a JSON list of document operations atomically.
+    ///
+    /// Checks every target, protection rule, pending revision and structural
+    /// boundary before saving; if any operation fails, nothing is written.
+    Apply {
+        /// The document to read.
+        input: PathBuf,
+        /// The JSON operations file.
+        ops: PathBuf,
+        /// Where to write the result.
+        output: PathBuf,
+        /// Optional pack TOML file (overrides any pack field in the JSON file).
+        #[arg(long, value_name = "FILE")]
+        pack: Option<PathBuf>,
         /// Print the report as JSON for programs.
         #[arg(long)]
         json: bool,
@@ -1312,7 +1379,26 @@ fn main() -> ExitCode {
             .unwrap_or_default();
         eprintln!("tabellion: internal error{place}; please report it");
     }));
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let fill_slot_indices: Vec<(usize, bool)> = matches
+        .subcommand_matches("fill")
+        .map(|sub| {
+            let mut v = Vec::new();
+            if let Some(indices) = sub.indices_of("typst") {
+                for idx in indices {
+                    v.push((idx, true));
+                }
+            }
+            if let Some(indices) = sub.indices_of("content") {
+                for idx in indices {
+                    v.push((idx, false));
+                }
+            }
+            v.sort_by_key(|(idx, _)| *idx);
+            v
+        })
+        .unwrap_or_default();
     if let Command::Inspect {
         view: None,
         json: true,
@@ -1436,6 +1522,78 @@ fn main() -> ExitCode {
                 },
             }),
             Command::EvalTypst { file, max_memory } => bounded::child(file, *max_memory),
+            Command::Fill {
+                input,
+                output,
+                pack,
+                set,
+                at,
+                typst,
+                content,
+                author,
+                track,
+                allow_protected,
+                strict,
+                timeout,
+                max_memory,
+                json,
+            } => {
+                let mut ordered_sources: Vec<pack_cli::SlotSource> = Vec::new();
+                let mut t_iter = typst.iter();
+                let mut c_iter = content.iter();
+                for &(_, is_typst) in &fill_slot_indices {
+                    if is_typst {
+                        if let Some(p) = t_iter.next() {
+                            ordered_sources.push(pack_cli::SlotSource::Typst(p.clone()));
+                        }
+                    } else if let Some(p) = c_iter.next() {
+                        ordered_sources.push(pack_cli::SlotSource::Content(p.clone()));
+                    }
+                }
+                if at.len() != ordered_sources.len() {
+                    return Err(format!(
+                        "fill received {} --at {} but {} --typst/--content {}",
+                        at.len(),
+                        if at.len() == 1 { "slot" } else { "slots" },
+                        ordered_sources.len(),
+                        if ordered_sources.len() == 1 {
+                            "file"
+                        } else {
+                            "files"
+                        }
+                    ));
+                }
+                let slots = at.iter().cloned().zip(ordered_sources).collect();
+                pack_cli::fill(pack_cli::FillArgs {
+                    input,
+                    output,
+                    pack: pack.as_deref(),
+                    set,
+                    slots,
+                    author: author.as_deref(),
+                    track: *track,
+                    allow_protected: *allow_protected,
+                    strict: *strict,
+                    json: *json,
+                    bounds: bounded::Bounds {
+                        timeout: match timeout {
+                            Some(t) if !(t.is_finite() && *t > 0.0) => {
+                                return Err("--timeout takes a number of seconds above 0".into());
+                            }
+                            Some(t) => Some(std::time::Duration::from_secs_f64(*t)),
+                            None => None,
+                        },
+                        max_memory_mb: *max_memory,
+                    },
+                })
+            }
+            Command::Apply {
+                input,
+                ops,
+                output,
+                pack,
+                json,
+            } => pack_cli::apply_cmd(input, ops, output, pack.as_deref(), *json),
         }
     };
     match std::panic::catch_unwind(run) {

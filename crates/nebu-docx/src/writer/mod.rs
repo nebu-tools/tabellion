@@ -22,6 +22,7 @@ pub(crate) mod media;
 mod notes;
 mod numbering;
 mod place;
+pub mod protect;
 pub mod revise;
 mod roles;
 mod session;
@@ -159,6 +160,11 @@ pub struct WriteOptions {
     pub track: Option<Track>,
     /// Bounds on the content.
     pub limits: ContentLimits,
+    /// Allow editing, replacing, or removing protected content controls.
+    pub allow_protected: bool,
+    /// Extra content-control tag prefixes to protect in addition to the
+    /// defaults (`siglum:cite:` and `siglum:bibliography`).
+    pub protected_prefixes: Vec<String>,
 }
 
 impl WriteOptions {
