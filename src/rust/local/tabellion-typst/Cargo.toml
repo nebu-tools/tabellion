@@ -1,0 +1,22 @@
+[package]
+name = "tabellion-typst"
+description = "Typst source as content for Word documents"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "AGPL-3.0-only"
+repository = "https://github.com/nebu-tools/tabellion"
+
+[dependencies]
+nebu-docx = { path = "../nebu-docx" }
+typst-syntax = "0.15"
+typst-library = "0.15"
+typst-eval = "0.15"
+typst-realize = "0.15"
+typst-html = "0.15"
+typst-utils = "0.15"
+comemo = "0.5"
+ecow = "0.2"
+thiserror = "2"
+cap-std = "4.0.3"
+

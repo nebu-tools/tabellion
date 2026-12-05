@@ -1,0 +1,18 @@
+[package]
+name = "nebu-docx"
+description = "Open, edit and save .docx files without changing what an edit does not touch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "AGPL-3.0-only"
+repository = "https://github.com/nebu-tools/tabellion"
+
+[dependencies]
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
+toml = "0.8"
+
