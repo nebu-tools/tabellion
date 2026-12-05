@@ -10,7 +10,7 @@ use crate::xml::{NodeId, Tree};
 
 use super::NumberingRef;
 use super::names;
-use super::props::{child_val, numbering_ref, on_off};
+use super::props::{RawNumbering, child_val, on_off, raw_numbering_ref};
 use super::walk::W;
 
 /// What a style applies to.
@@ -202,7 +202,10 @@ pub struct Style {
     #[serde(skip)]
     own_outline: Option<u8>,
     #[serde(skip)]
-    own_numbering: Option<NumberingRef>,
+    own_numbering: Option<RawNumbering>,
+    /// Resolved `numId` and `ilvl` independently across the `basedOn` chain.
+    #[serde(skip)]
+    pub(crate) raw_numbering: RawNumbering,
     #[serde(skip)]
     custom: bool,
     #[serde(skip)]
@@ -281,7 +284,8 @@ impl Styles {
     fn resolve(&mut self) {
         for i in 0..self.list.len() {
             let mut outline = None;
-            let mut numbering = None;
+            let mut num_id: Option<String> = None;
+            let mut num_level: Option<u8> = None;
             let mut toggles = Stated::default();
             let mut j = Some(i);
             for _ in 0..MAX_CHAIN {
@@ -289,7 +293,14 @@ impl Styles {
                 crate::cost::tick(1);
                 let s = &self.list[k];
                 outline = outline.or(s.own_outline);
-                numbering = numbering.or_else(|| s.own_numbering.clone());
+                if let Some(rn) = &s.own_numbering {
+                    if num_id.is_none() && rn.id.is_some() {
+                        num_id = rn.id.clone();
+                    }
+                    if num_level.is_none() && rn.level.is_some() {
+                        num_level = rn.level;
+                    }
+                }
                 toggles = toggles.over(s.own_toggles);
                 j = s.based_on.as_ref().and_then(|b| self.by_id.get(b).copied());
                 if j == Some(i) {
@@ -304,7 +315,14 @@ impl Styles {
                 outline = Some(n);
             }
             s.outline_level = outline;
-            s.numbering = numbering;
+            s.numbering = num_id.as_ref().map(|id| NumberingRef {
+                id: id.clone(),
+                level: num_level.unwrap_or(0),
+            });
+            s.raw_numbering = RawNumbering {
+                id: num_id,
+                level: num_level,
+            };
             s.toggles = toggles;
         }
     }
@@ -443,7 +461,7 @@ fn style(t: &Tree, el: NodeId) -> Result<Style, Error> {
             .and_then(|v| v.parse::<u8>().ok())
             .filter(|&l| l < 9)
             .map(|l| l + 1);
-        own_numbering = numbering_ref(t, ppr)?.map(|(id, level)| NumberingRef { id, level });
+        own_numbering = raw_numbering_ref(t, ppr)?;
     }
     let own_toggles = Stated::read(t, t.child(el, Some(W), "rPr")?)?;
     Ok(Style {
@@ -465,6 +483,7 @@ fn style(t: &Tree, el: NodeId) -> Result<Style, Error> {
         numbering: None,
         own_outline,
         own_numbering,
+        raw_numbering: RawNumbering::default(),
         custom,
         own_toggles,
         toggles: Stated::default(),

@@ -40,9 +40,10 @@ with their headers and footers. Each view has a JSON shape, given in
 The views are checked against what Word reports for a corpus of test
 documents (see [`corpus/`](corpus)).
 
-The numbering is read as the file stores it. Computing the number Word
-shows for a list paragraph ("2.1", "b)") comes later, with the field
-update.
+The numbering engine resolves direct and inherited `numPr`, `numStyleLink`
+and `styleLink`, `lvlOverride`, `lvlRestart`, `isLgl` and number formats,
+and computes the exact list string Word shows for every numbered paragraph
+(`"1."`, `"2.1"`, `"a)"`, bullets), respecting tracked changes.
 
 The engine also writes content into a document. Content is given in the
 content model: paragraphs, headings, bulleted and numbered lists, tables
@@ -60,7 +61,12 @@ footnotes part, pictures into media parts, and tables get a table style
 the content defines or the document has. Every other part and every XML
 node outside the insertion keep their exact bytes. Each document the tests
 write is valid against the ECMA-376 schemas, and a set of them is checked
-in Word (see [`corpus/written/`](corpus/written)).
+in Word (see [`corpus/written/`](corpus/written) and
+[`corpus/fields/`](corpus/fields)). `tabellion fields` recomputes all
+non-layout fields (`SEQ`, `REF` including `\h`/`\n`/`\r`/`\w`, `NOTEREF`,
+`STYLEREF` in body, headers and footers, and `TOC` / Table of Figures)
+without Word, leaving layout-dependent fields (`PAGE`, `NUMPAGES`,
+`PAGEREF`, `DATE`) untouched and changing nothing when nothing is stale.
 
 Content can go in as a tracked change by a named author and date: every
 run of it inside `w:ins`, its paragraph marks and table rows marked

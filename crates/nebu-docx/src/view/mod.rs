@@ -33,6 +33,7 @@ use crate::xml::NodeId;
 use crate::{Document, Error};
 
 pub use locate::{BlockId, Locator};
+pub(crate) use numbering::{ComputedList, format_number};
 pub use numbering::{
     LevelOverride, Numbering, NumberingDefinition, NumberingInstance, NumberingLevel,
 };
@@ -187,6 +188,9 @@ pub struct Block {
     pub level: Option<u8>,
     /// The list a paragraph belongs to.
     pub numbering: Option<NumberingRef>,
+    /// The list number or bullet Word shows for this paragraph
+    /// (`ListFormat.ListString`), with revisions accepted.
+    pub list: Option<String>,
     /// The text a reader sees, with revisions accepted. A table gives its
     /// rows as lines of tab-separated cells; paragraphs in a cell are
     /// joined by spaces.
@@ -216,6 +220,11 @@ pub struct Paragraph {
     pub style: Option<String>,
     /// The English name Word shows for that style.
     pub style_name: Option<String>,
+    /// The list this paragraph belongs to.
+    pub numbering: Option<NumberingRef>,
+    /// The list number or bullet Word shows for this paragraph
+    /// (`ListFormat.ListString`), with revisions accepted.
+    pub list: Option<String>,
     /// The text a reader sees, with revisions accepted.
     pub text: String,
     /// Its runs and the inline objects between them.

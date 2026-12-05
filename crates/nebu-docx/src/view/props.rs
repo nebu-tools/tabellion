@@ -55,14 +55,22 @@ pub(crate) fn parse_para_id(v: &str) -> Option<u32> {
     u32::from_str_radix(v, 16).ok().filter(|&n| n < 0x8000_0000)
 }
 
+/// Raw `w:numPr` properties before style inheritance.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct RawNumbering {
+    pub id: Option<String>,
+    pub level: Option<u8>,
+}
+
 /// Direct paragraph properties that the views report.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ParagraphProps {
     pub style: Option<String>,
     /// `w:outlineLvl`, 0 to 8.
     pub outline: Option<u8>,
-    /// `w:numPr`: numbering id and level.
-    pub numbering: Option<(String, u8)>,
+    /// `w:numPr`: numbering id and level, each optional so a direct `ilvl`
+    /// can combine with a style's `numId`.
+    pub numbering: Option<RawNumbering>,
 }
 
 pub(crate) fn paragraph_props(tree: &Tree, p: NodeId) -> Result<ParagraphProps, Error> {
@@ -72,20 +80,22 @@ pub(crate) fn paragraph_props(tree: &Tree, p: NodeId) -> Result<ParagraphProps, 
     };
     out.style = child_val(tree, ppr, "pStyle")?;
     out.outline = child_val(tree, ppr, "outlineLvl")?.and_then(|v| v.parse().ok());
-    out.numbering = numbering_ref(tree, ppr)?;
+    out.numbering = raw_numbering_ref(tree, ppr)?;
     Ok(out)
 }
 
-/// `w:numPr` in paragraph or style properties.
-pub(crate) fn numbering_ref(tree: &Tree, ppr: NodeId) -> Result<Option<(String, u8)>, Error> {
+/// `w:numPr` in paragraph or style properties, keeping `numId` and `ilvl`
+/// separate for inheritance.
+pub(crate) fn raw_numbering_ref(tree: &Tree, ppr: NodeId) -> Result<Option<RawNumbering>, Error> {
     let Some(np) = tree.child(ppr, Some(W), "numPr")? else {
         return Ok(None);
     };
     let id = child_val(tree, np, "numId")?;
-    let level = child_val(tree, np, "ilvl")?
-        .and_then(|v| v.parse::<u8>().ok())
-        .unwrap_or(0);
-    Ok(id.map(|id| (id, level)))
+    let level = child_val(tree, np, "ilvl")?.and_then(|v| v.parse::<u8>().ok());
+    if id.is_none() && level.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(RawNumbering { id, level }))
 }
 
 /// The direct formatting of a run, from its `w:rPr`.

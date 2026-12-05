@@ -96,9 +96,12 @@ reject_revisions <- function(doc, author = NULL) {
 #' Update field results
 #'
 #' Computes without Word the results Word shows after updating fields:
-#' caption numbers (`SEQ`) and cross-references to bookmarks (`REF`).
-#' Page numbers and dates keep their results until Word updates them. The
-#' functions that add content already update the fields they affect.
+#' caption numbers (`SEQ`), cross-references (`REF`, including paragraph
+#' numbers `\n`, `\r`, `\w`), note references (`NOTEREF`), style references
+#' (`STYLEREF` in body, headers and footers), and tables of contents and
+#' figures (`TOC`). Page numbers and dates keep their results until Word
+#' updates them. The functions that add content already update the fields
+#' they affect.
 #'
 #' @inheritParams add_paragraph
 #' @export

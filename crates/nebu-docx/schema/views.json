@@ -756,6 +756,13 @@
             }
           ]
         },
+        "list": {
+          "description": "The list number or bullet Word shows for this paragraph, with revisions accepted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "type": "string"
         },
@@ -791,6 +798,7 @@
         "style_name",
         "level",
         "numbering",
+        "list",
         "text",
         "element",
         "control",
@@ -831,6 +839,23 @@
             "null"
           ]
         },
+        "numbering": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/numbering_ref"
+            }
+          ]
+        },
+        "list": {
+          "description": "The list number or bullet Word shows for this paragraph, with revisions accepted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "type": "string"
         },
@@ -847,6 +872,8 @@
         "cell",
         "style",
         "style_name",
+        "numbering",
+        "list",
         "text",
         "content"
       ],

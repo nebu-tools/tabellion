@@ -1,0 +1,244 @@
+{
+    "file":  "fields.docx",
+    "opened":  true,
+    "error":  null,
+    "word_version":  "16.0 build 16.0.20326",
+    "compatibility_mode":  15,
+    "converted":  false,
+    "paragraphs":  [
+                       {
+                           "style":  "Heading 1",
+                           "text":  "Overview\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Table 1: Counts\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Roman seq: I, IV, repeat iv\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "co\u001eop\tsite\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "See Table 1 and co\u001eop\tsite\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "First note\u0002and second\u0002and endnotes\u0002\u0002\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Note refs: 2 and ii\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 1",
+                           "text":  "Methods\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Current section: Methods\r",
+                           "list":  "",
+                           "in_table":  false
+                       }
+                   ],
+    "table_count":  0,
+    "tables":  [
+
+               ],
+    "table_styles":  [
+                         {
+                             "name":  "Report Table",
+                             "builtin":  false
+                         },
+                         {
+                             "name":  "Table Grid",
+                             "builtin":  true
+                         },
+                         {
+                             "name":  "Table Normal",
+                             "builtin":  true
+                         }
+                     ],
+    "captions":  {
+                     "Table":  [
+                                   "Table 1: Counts"
+                               ],
+                     "Figure":  [
+
+                                ],
+                     "Equation":  [
+
+                                  ]
+                 },
+    "bookmarks":  [
+                      "cap_one",
+                      "en_one",
+                      "en_two",
+                      "fn_one",
+                      "fn_two",
+                      "special_text"
+                  ],
+    "fields_before":  [
+                          {
+                              "story":  1,
+                              "code":  "SEQ Table",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "SEQ Roman \\* ROMAN",
+                              "result":  "I"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "SEQ Roman \\r 4 \\* ROMAN",
+                              "result":  "IV"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "SEQ Roman \\c \\* roman",
+                              "result":  "iv"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF cap_one \\h",
+                              "result":  "Table 1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF special_text",
+                              "result":  "co\u001eop\tsite"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "NOTEREF fn_two",
+                              "result":  "2"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "NOTEREF en_two",
+                              "result":  "ii"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "STYLEREF \"Heading 1\"",
+                              "result":  "Methods"
+                          },
+                          {
+                              "story":  7,
+                              "code":  "STYLEREF \"Heading 1\"",
+                              "result":  "Overview"
+                          },
+                          {
+                              "story":  9,
+                              "code":  "STYLEREF 1",
+                              "result":  "Overview"
+                          }
+                      ],
+    "fields_after":  [
+                         {
+                             "story":  1,
+                             "code":  "SEQ Table",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "SEQ Roman \\* ROMAN",
+                             "result":  "I"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "SEQ Roman \\r 4 \\* ROMAN",
+                             "result":  "IV"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "SEQ Roman \\c \\* roman",
+                             "result":  "iv"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF cap_one \\h",
+                             "result":  "Table 1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF special_text",
+                             "result":  "co\u001eop\tsite"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "NOTEREF fn_two",
+                             "result":  "2"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "NOTEREF en_two",
+                             "result":  "ii"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "STYLEREF \"Heading 1\"",
+                             "result":  "Methods"
+                         },
+                         {
+                             "story":  7,
+                             "code":  "STYLEREF \"Heading 1\"",
+                             "result":  "Overview"
+                         },
+                         {
+                             "story":  9,
+                             "code":  "STYLEREF 1",
+                             "result":  "Overview"
+                         }
+                     ],
+    "references":  [
+                       {
+                           "code":  "REF cap_one \\h",
+                           "result":  "Table 1",
+                           "target":  "Table 1"
+                       },
+                       {
+                           "code":  "REF special_text",
+                           "result":  "co\u001eop\tsite",
+                           "target":  "co\u001eop\tsite"
+                       }
+                   ],
+    "footnotes":  [
+                      {
+                          "index":  1,
+                          "text":  "First note."
+                      },
+                      {
+                          "index":  2,
+                          "text":  "Second note."
+                      }
+                  ],
+    "revisions":  [
+
+                  ],
+    "equations":  0,
+    "inline_shapes":  [
+
+                      ]
+}

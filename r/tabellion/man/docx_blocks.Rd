@@ -14,7 +14,8 @@ A data frame with one row per top-level block of the body: \code{id}
 (\code{p:...} for a paragraph Word saved, \code{t:...} for a table, else \verb{#index}),
 \code{kind} (\code{paragraph}, \code{table}, \code{content_control}, \code{section}, \code{bookmark}
 or \code{other}), \code{style} (the style id), \code{style_name} (the name Word
-shows), \code{level} (the outline level of a heading) and \code{text}.
+shows), \code{level} (the outline level of a heading), \code{list} (the list
+number or bullet Word shows) and \code{text}.
 }
 \description{
 Read the blocks of a document
