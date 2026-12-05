@@ -349,7 +349,9 @@ fn cancel_inherited_prop(local: &str, is_ppr: bool) -> Option<StyleProp> {
         }
         let xml = match local {
             "jc" => "<w:jc w:val=\"left\"/>",
-            "spacing" => "<w:spacing w:before=\"0\" w:after=\"0\"/>",
+            "spacing" => {
+                "<w:spacing w:before=\"0\" w:beforeLines=\"0\" w:beforeAutospacing=\"0\" w:after=\"0\" w:afterLines=\"0\" w:afterAutospacing=\"0\" w:line=\"240\" w:lineRule=\"auto\"/>"
+            }
             "ind" => "<w:ind w:left=\"0\" w:right=\"0\" w:firstLine=\"0\"/>",
             "shd" => "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\"/>",
             "outlineLvl" => "<w:outlineLvl w:val=\"9\"/>",
@@ -535,13 +537,12 @@ impl StyleCatalog {
             for p in props {
                 if TOGGLE_RPR_PROPS.contains(&p.local.as_str()) {
                     let val = p.on_off.unwrap_or(true);
-                    let next = if !val {
-                        false
-                    } else {
+                    if val {
                         let prev = map.get(&p.local).and_then(|x| x.on_off).unwrap_or(false);
-                        !prev
-                    };
-                    map.insert(p.local.clone(), on_off_prop(&p.local, next));
+                        map.insert(p.local.clone(), on_off_prop(&p.local, !prev));
+                    }
+                    // Per ECMA-376 §17.7.3, an explicit false toggle in a style
+                    // definition leaves the preceding effective value unchanged.
                 } else {
                     map.insert(p.local.clone(), p.clone());
                 }
@@ -714,6 +715,7 @@ pub(super) struct PkgBridge {
     used_rids: HashSet<String>,
     used_parts: HashSet<String>,
     imported_rels: HashMap<String, String>,
+    copied_parts: HashMap<String, String>,
     pending_parts: Vec<PendingPart>,
     pending_rels: Vec<PendingRel>,
 
@@ -880,6 +882,7 @@ impl PkgBridge {
             used_rids,
             used_parts,
             imported_rels: HashMap::new(),
+            copied_parts: HashMap::new(),
             pending_parts: Vec::new(),
             pending_rels: Vec::new(),
             styles_differ,
@@ -1590,7 +1593,8 @@ impl PkgBridge {
 
     /// Copies an internal part from `old_doc` into `out_doc`, recursively
     /// importing any relationships owned by that part (e.g. external links or
-    /// sub-parts).
+    /// sub-parts). Records `old_part -> new_part` before recursing so self- and
+    /// mutual relationship cycles reuse the already-allocated destination part.
     fn copy_part_with_rels(
         &mut self,
         old_doc: &mut Document,
@@ -1599,6 +1603,9 @@ impl PkgBridge {
         new_part: &str,
         content_type: &str,
     ) -> Result<(), Error> {
+        self.copied_parts
+            .entry(old_part.to_ascii_lowercase())
+            .or_insert_with(|| new_part.to_string());
         let bytes = old_doc.read_part(old_part)?;
         out_doc.add_part(new_part, content_type, bytes)?;
         let sub_rels = collect_rels(old_doc, old_part)?;
@@ -1611,12 +1618,18 @@ impl PkgBridge {
                     Target::External(&r.target),
                 )?;
             } else if let Some(sub_old_part) = &r.part {
-                let sub_new_part = self.alloc_part_name(sub_old_part);
-                let sub_ct = r
-                    .content_type
-                    .clone()
-                    .unwrap_or_else(|| "application/octet-stream".to_string());
-                self.copy_part_with_rels(old_doc, out_doc, sub_old_part, &sub_new_part, &sub_ct)?;
+                let sub_key = sub_old_part.to_ascii_lowercase();
+                let sub_new_part = if let Some(existing) = self.copied_parts.get(&sub_key) {
+                    existing.clone()
+                } else {
+                    let allocated = self.alloc_part_name(sub_old_part);
+                    let sub_ct = r
+                        .content_type
+                        .clone()
+                        .unwrap_or_else(|| "application/octet-stream".to_string());
+                    self.copy_part_with_rels(old_doc, out_doc, sub_old_part, &allocated, &sub_ct)?;
+                    allocated
+                };
                 out_doc.add_relationship_as(
                     new_part,
                     &r.id,
@@ -1676,14 +1689,15 @@ impl PkgBridge {
         for (old_id, target_id, xml) in frags {
             for node in new_tree.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
                 new_tree.set_attribute(node, Some(W), "w:styleId", &target_id)?;
-                if target_id != old_id {
-                    let _ = new_tree.remove_attribute(node, Some(W), "default");
-                    if let Some(name_el) = new_tree.child(node, Some(W), "name")?
-                        && let Some(old_name) = new_tree.attribute(name_el, Some(W), "val")?
-                    {
-                        let renamed = format!("{old_name} ({target_id})");
-                        new_tree.set_attribute(name_el, Some(W), "w:val", &renamed)?;
-                    }
+                // Imported styles from `old` must never become default styles
+                // in `out_doc`, even when their `styleId` did not collide.
+                let _ = new_tree.remove_attribute(node, Some(W), "default");
+                if target_id != old_id
+                    && let Some(name_el) = new_tree.child(node, Some(W), "name")?
+                    && let Some(old_name) = new_tree.attribute(name_el, Some(W), "val")?
+                {
+                    let renamed = format!("{old_name} ({target_id})");
+                    new_tree.set_attribute(name_el, Some(W), "w:val", &renamed)?;
                 }
                 for dep_tag in ["basedOn", "next", "link"] {
                     if let Some(d) = new_tree.child(node, Some(W), dep_tag)?

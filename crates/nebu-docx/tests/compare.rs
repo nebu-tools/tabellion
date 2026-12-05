@@ -1447,3 +1447,264 @@ fn cross_paragraph_bookmark_ranges_survive_accept_and_reject() {
     assert_eq!(acc_b.matches("bookmarkStart").count(), 0);
     assert_eq!(acc_b.matches("bookmarkEnd").count(), 0);
 }
+
+#[test]
+fn cyclic_internal_part_relationships_do_not_overflow() {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let keep = "<w:p><w:r><w:t>keep</w:t></w:r></w:p>";
+
+    // Self-referential internal part linked from a deleted footnote.
+    let mut old_self = doc_with_note(
+        "footnote",
+        r#"<w:p><w:hyperlink r:id="rIdNote"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#,
+    );
+    old_self
+        .add_part(
+            "word/cycle.xml",
+            "application/xml",
+            format!(r#"<w:document xmlns:w="{W}"><w:body><w:p/></w:body></w:document>"#)
+                .into_bytes(),
+        )
+        .unwrap();
+    old_self
+        .add_relationship(
+            "word/cycle.xml",
+            &format!("{R}/customXml"),
+            nebu_docx::Target::Part("word/cycle.xml"),
+        )
+        .unwrap();
+    let rid = old_self
+        .add_relationship(
+            "word/footnotes.xml",
+            &format!("{R}/hyperlink"),
+            nebu_docx::Target::Part("word/cycle.xml"),
+        )
+        .unwrap();
+    old_self = replace_part(
+        &old_self,
+        "word/footnotes.xml",
+        part_xml(&old_self, "word/footnotes.xml")
+            .replace("rIdNote", &rid)
+            .into_bytes(),
+    );
+    let new_doc = without_part(&doc_with_body(keep), "word/footnotes.xml");
+
+    let (mut diff_self, _) = compare(&old_self, &new_doc, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old_self, &new_doc, &diff_self);
+    assert!(diff_self.read_part("word/cycle.xml").is_ok());
+    assert!(
+        diff_self
+            .relationships("word/cycle.xml")
+            .unwrap()
+            .iter()
+            .any(|r| r.target == "cycle.xml"),
+        "self-relationship should point to the reused copied part"
+    );
+
+    // Mutual 2-part cycle (cycle_a -> cycle_b -> cycle_a).
+    let mut old_mutual = doc_with_note(
+        "footnote",
+        r#"<w:p><w:hyperlink r:id="rIdNote"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#,
+    );
+    for p in ["word/cycle_a.xml", "word/cycle_b.xml"] {
+        old_mutual
+            .add_part(
+                p,
+                "application/xml",
+                format!(r#"<w:document xmlns:w="{W}"><w:body><w:p/></w:body></w:document>"#)
+                    .into_bytes(),
+            )
+            .unwrap();
+    }
+    old_mutual
+        .add_relationship(
+            "word/cycle_a.xml",
+            &format!("{R}/customXml"),
+            nebu_docx::Target::Part("word/cycle_b.xml"),
+        )
+        .unwrap();
+    old_mutual
+        .add_relationship(
+            "word/cycle_b.xml",
+            &format!("{R}/customXml"),
+            nebu_docx::Target::Part("word/cycle_a.xml"),
+        )
+        .unwrap();
+    let rid2 = old_mutual
+        .add_relationship(
+            "word/footnotes.xml",
+            &format!("{R}/hyperlink"),
+            nebu_docx::Target::Part("word/cycle_a.xml"),
+        )
+        .unwrap();
+    old_mutual = replace_part(
+        &old_mutual,
+        "word/footnotes.xml",
+        part_xml(&old_mutual, "word/footnotes.xml")
+            .replace("rIdNote", &rid2)
+            .into_bytes(),
+    );
+
+    let (diff_mutual, _) = compare(&old_mutual, &new_doc, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old_mutual, &new_doc, &diff_mutual);
+    assert!(diff_mutual.read_part("word/cycle_a.xml").is_ok());
+    assert!(diff_mutual.read_part("word/cycle_b.xml").is_ok());
+}
+
+#[test]
+fn imported_noncolliding_default_style_strips_default_flag() {
+    let keep = "<w:p><w:r><w:t>keep</w:t></w:r></w:p>";
+    let body = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="OnlyOld"/></w:pPr><w:r><w:t>gone</w:t></w:r></w:p>{keep}"#
+    );
+    let old = with_styles(
+        &doc_with_body(&body),
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="OnlyOld"><w:name w:val="OnlyOld"/><w:rPr><w:i/></w:rPr></w:style>"#,
+    );
+    let new = with_styles(&doc_with_body(keep), "");
+
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+
+    let mut acc = Document::from_bytes(diff.to_bytes().unwrap()).unwrap();
+    settle(&mut acc, true, None).unwrap();
+    let acc_styles = part_xml(&acc, "word/styles.xml");
+    assert!(
+        acc_styles.contains(r#"w:styleId="OnlyOld""#),
+        "imported style should exist in styles.xml: {acc_styles}"
+    );
+    assert!(
+        !acc_styles.contains(r#"w:default="1""#) && !acc_styles.contains(r#"w:default="true""#),
+        "imported noncolliding style must not retain w:default on Accept: {acc_styles}"
+    );
+}
+
+#[test]
+fn false_toggle_in_style_hierarchy_preserves_inherited_formatting() {
+    let body = r#"<w:p><w:pPr><w:pStyle w:val="X"/></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#;
+    let old = with_styles(
+        &doc_with_body(body),
+        r#"<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="X"><w:name w:val="X"/><w:basedOn w:val="Base"/><w:rPr><w:b w:val="0"/></w:rPr></w:style>"#,
+    );
+    let new = with_styles(
+        &doc_with_body(body),
+        r#"<w:style w:type="paragraph" w:styleId="X"><w:name w:val="X"/><w:rPr><w:i/></w:rPr></w:style>"#,
+    );
+
+    let (diff, rep) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert!(rep.blocks_changed > 0 && rep.format_changes > 0);
+    assert_invariants(&old, &new, &diff);
+
+    let acc = settled_doc_xml(&diff, true);
+    assert!(!acc.contains("<w:b/>") && !acc.contains(r#"<w:i w:val="0"/>"#));
+
+    let rej = settled_doc_xml(&diff, false);
+    assert!(
+        rej.contains("<w:b/>"),
+        "Reject must restore inherited bold preserved by false toggle in X: {rej}"
+    );
+    assert!(
+        rej.contains(r#"<w:i w:val="0"/>"#),
+        "Reject must cancel newly inherited italic: {rej}"
+    );
+}
+
+#[test]
+fn spacing_cancellation_resets_inherited_line_spacing() {
+    let keep = "<w:p><w:r><w:t>keep</w:t></w:r></w:p>";
+    let old = with_styles(&doc_with_body(keep), "");
+    let new = with_styles(
+        &doc_with_body(keep),
+        r#"<w:docDefaults><w:pPrDefault><w:pPr><w:spacing w:line="480" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>"#,
+    );
+
+    let (diff, rep) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert!(rep.blocks_changed > 0 && rep.format_changes > 0);
+    assert_invariants(&old, &new, &diff);
+
+    let acc = settled_doc_xml(&diff, true);
+    assert!(
+        !acc.contains("w:spacing"),
+        "Accept must not leave direct spacing override: {acc}"
+    );
+
+    let rej = settled_doc_xml(&diff, false);
+    assert!(
+        rej.contains(r#"w:line="240""#) && rej.contains(r#"w:lineRule="auto""#),
+        "Reject must cancel newly inherited double line spacing: {rej}"
+    );
+    assert!(
+        rej.contains(r#"w:before="0""#) && rej.contains(r#"w:after="0""#),
+        "Reject must also reset before/after spacing: {rej}"
+    );
+}
+
+#[test]
+fn bookmark_movement_within_aligned_paragraph_restores_on_reject() {
+    // Case A: identical text `one two`, bookmark `span` moves from `one` to `two`.
+    let old_a = doc_with_body(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="span"/><w:r><w:t>one</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r><w:t> two</w:t></w:r></w:p>"#,
+    );
+    let new_a = doc_with_body(
+        r#"<w:p><w:r><w:t xml:space="preserve">one </w:t></w:r><w:bookmarkStart w:id="1" w:name="span"/><w:r><w:t>two</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+    );
+    let (diff_a, rep_a) = compare(&old_a, &new_a, &fixed_opts("Editor")).unwrap();
+    assert!(rep_a.blocks_changed > 0);
+    assert_invariants(&old_a, &new_a, &diff_a);
+
+    let rej_a = settled_doc_xml(&diff_a, false);
+    let rej_start = rej_a.find("bookmarkStart").unwrap();
+    let rej_one = rej_a.find(">one<").unwrap();
+    let rej_end = rej_a.find("bookmarkEnd").unwrap();
+    let rej_two = rej_a.find(">two<").unwrap();
+    assert_eq!(rej_a.matches("bookmarkStart").count(), 1);
+    assert_eq!(rej_a.matches("bookmarkEnd").count(), 1);
+    assert!(
+        rej_start < rej_one && rej_one < rej_end && rej_end < rej_two,
+        "Reject must restore bookmark around `one`: {rej_a}"
+    );
+
+    let acc_a = settled_doc_xml(&diff_a, true);
+    let acc_start = acc_a.find("bookmarkStart").unwrap();
+    let acc_one = acc_a.find(">one").unwrap();
+    let acc_two = acc_a.find(">two<").unwrap();
+    let acc_end = acc_a.find("bookmarkEnd").unwrap();
+    assert_eq!(acc_a.matches("bookmarkStart").count(), 1);
+    assert_eq!(acc_a.matches("bookmarkEnd").count(), 1);
+    assert!(
+        acc_one < acc_start && acc_start < acc_two && acc_two < acc_end,
+        "Accept must keep bookmark around `two`: {acc_a}"
+    );
+
+    // Case B: text also edited while bookmark moves from `alpha` to `gamma`.
+    let old_b = doc_with_body(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="span"/><w:r><w:t>alpha</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r><w:t xml:space="preserve"> beta gamma</w:t></w:r></w:p>"#,
+    );
+    let new_b = doc_with_body(
+        r#"<w:p><w:r><w:t xml:space="preserve">alpha beta </w:t></w:r><w:bookmarkStart w:id="1" w:name="span"/><w:r><w:t>gamma</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r><w:t xml:space="preserve"> delta</w:t></w:r></w:p>"#,
+    );
+    let (diff_b, _) = compare(&old_b, &new_b, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old_b, &new_b, &diff_b);
+
+    let rej_b = settled_doc_xml(&diff_b, false);
+    assert_eq!(rej_b.matches("bookmarkStart").count(), 1);
+    assert_eq!(rej_b.matches("bookmarkEnd").count(), 1);
+    assert!(
+        rej_b.find("bookmarkStart").unwrap() < rej_b.find(">alpha").unwrap()
+            && rej_b.find(">alpha").unwrap() < rej_b.find("bookmarkEnd").unwrap()
+            && rej_b.find("bookmarkEnd").unwrap() < rej_b.find("beta").unwrap(),
+        "Reject must restore bookmark around `alpha`: {rej_b}"
+    );
+
+    let acc_b = settled_doc_xml(&diff_b, true);
+    assert_eq!(acc_b.matches("bookmarkStart").count(), 1);
+    assert_eq!(acc_b.matches("bookmarkEnd").count(), 1);
+    assert!(
+        acc_b.find("beta").unwrap() < acc_b.find("bookmarkStart").unwrap()
+            && acc_b.find("bookmarkStart").unwrap() < acc_b.find(">gamma").unwrap()
+            && acc_b.find(">gamma").unwrap() < acc_b.find("bookmarkEnd").unwrap()
+            && acc_b.find("bookmarkEnd").unwrap() < acc_b.find("delta").unwrap(),
+        "Accept must keep bookmark around `gamma`: {acc_b}"
+    );
+}

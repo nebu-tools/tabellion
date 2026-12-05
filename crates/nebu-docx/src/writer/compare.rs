@@ -1506,46 +1506,6 @@ impl Ctx<'_> {
         let (old_tokens, old_markers) = tokenize_paragraph(self.old_tree, old_p, self.pkg, true)?;
         let (new_tokens, markers) = tokenize_paragraph(self.new_tree, new_p, self.pkg, false)?;
 
-        // Reconcile bookmark markers between `old_p` and `new_p` using the
-        // story-wide bookmark ID mapping so cross-paragraph bookmark ranges
-        // survive both Accept and Reject.
-        let mut old_bm_keys: HashSet<(bool, String)> = HashSet::new();
-        for m in &old_markers {
-            if let Some((is_start, old_id)) = bookmark_marker_info(self.old_tree, m.node)? {
-                let mapped = self
-                    .pkg
-                    .mapped_bookmark_id(&old_id)
-                    .unwrap_or(&old_id)
-                    .to_string();
-                old_bm_keys.insert((is_start, mapped));
-            }
-        }
-        let mut new_bm_keys: HashSet<(bool, String)> = HashSet::new();
-        let mut new_only_bms: HashSet<NodeId> = HashSet::new();
-        for m in &markers {
-            if let Some((is_start, new_id)) = bookmark_marker_info(self.new_tree, m.node)? {
-                let key = (is_start, new_id);
-                if !old_bm_keys.contains(&key) {
-                    new_only_bms.insert(m.node);
-                }
-                new_bm_keys.insert(key);
-            }
-        }
-        let mut old_only_bms: Vec<&MarkerAnchor> = Vec::new();
-        for m in &old_markers {
-            if let Some((is_start, old_id)) = bookmark_marker_info(self.old_tree, m.node)? {
-                let mapped = self
-                    .pkg
-                    .mapped_bookmark_id(&old_id)
-                    .unwrap_or(&old_id)
-                    .to_string();
-                if !new_bm_keys.contains(&(is_start, mapped)) {
-                    old_only_bms.push(m);
-                }
-            }
-        }
-        let bookmarks_changed = !new_only_bms.is_empty() || !old_only_bms.is_empty();
-
         // Fast check: identical tokens and identical effective rPr on every token.
         let mut tokens_identical = old_tokens.len() == new_tokens.len()
             && old_tokens
@@ -1574,6 +1534,81 @@ impl Ctx<'_> {
                 }
             }
         }
+
+        // Compute token diff early when tokens differ so bookmark reconciliation
+        // can compare marker positions in the aligned diff coordinate space.
+        let mut precomputed_ops: Option<Vec<DiffOp>> = None;
+        let (old_pos_map, new_pos_map) = if tokens_identical {
+            (None, None)
+        } else {
+            let old_keys: Vec<&TokenKey> = old_tokens.iter().map(|t| &t.key).collect();
+            let new_keys: Vec<&TokenKey> = new_tokens.iter().map(|t| &t.key).collect();
+            let ops = diff_slices(&old_keys, &new_keys);
+            let mut old_map = vec![ops.len(); old_tokens.len() + 1];
+            let mut new_map = vec![ops.len(); new_tokens.len() + 1];
+            for (op_idx, op) in ops.iter().enumerate() {
+                match *op {
+                    DiffOp::Equal(oi, nj) => {
+                        old_map[oi] = op_idx;
+                        new_map[nj] = op_idx;
+                    }
+                    DiffOp::Delete(oi) => {
+                        old_map[oi] = op_idx;
+                    }
+                    DiffOp::Insert(nj) => {
+                        new_map[nj] = op_idx;
+                    }
+                }
+            }
+            precomputed_ops = Some(ops);
+            (Some(old_map), Some(new_map))
+        };
+
+        // Reconcile bookmark markers between `old_p` and `new_p` using the
+        // story-wide bookmark ID mapping AND aligned token position so both
+        // cross-paragraph ranges and intra-paragraph bookmark moves survive
+        // Accept and Reject.
+        let old_aligned_pos =
+            |tok_pos: usize| -> usize { old_pos_map.as_ref().map_or(tok_pos, |m| m[tok_pos]) };
+        let new_aligned_pos =
+            |tok_pos: usize| -> usize { new_pos_map.as_ref().map_or(tok_pos, |m| m[tok_pos]) };
+
+        let mut old_bm_keys: HashSet<(bool, String, usize)> = HashSet::new();
+        for m in &old_markers {
+            if let Some((is_start, old_id)) = bookmark_marker_info(self.old_tree, m.node)? {
+                let mapped = self
+                    .pkg
+                    .mapped_bookmark_id(&old_id)
+                    .unwrap_or(&old_id)
+                    .to_string();
+                old_bm_keys.insert((is_start, mapped, old_aligned_pos(m.before_token)));
+            }
+        }
+        let mut new_bm_keys: HashSet<(bool, String, usize)> = HashSet::new();
+        let mut new_only_bms: HashSet<NodeId> = HashSet::new();
+        for m in &markers {
+            if let Some((is_start, new_id)) = bookmark_marker_info(self.new_tree, m.node)? {
+                let key = (is_start, new_id, new_aligned_pos(m.before_token));
+                if !old_bm_keys.contains(&key) {
+                    new_only_bms.insert(m.node);
+                }
+                new_bm_keys.insert(key);
+            }
+        }
+        let mut old_only_bms: Vec<&MarkerAnchor> = Vec::new();
+        for m in &old_markers {
+            if let Some((is_start, old_id)) = bookmark_marker_info(self.old_tree, m.node)? {
+                let mapped = self
+                    .pkg
+                    .mapped_bookmark_id(&old_id)
+                    .unwrap_or(&old_id)
+                    .to_string();
+                if !new_bm_keys.contains(&(is_start, mapped, old_aligned_pos(m.before_token))) {
+                    old_only_bms.push(m);
+                }
+            }
+        }
+        let bookmarks_changed = !new_only_bms.is_empty() || !old_only_bms.is_empty();
 
         if !ppr_changed
             && !para_rpr_changed
@@ -1633,9 +1668,14 @@ impl Ctx<'_> {
             return Ok(true);
         }
 
-        let old_keys: Vec<&TokenKey> = old_tokens.iter().map(|t| &t.key).collect();
-        let new_keys: Vec<&TokenKey> = new_tokens.iter().map(|t| &t.key).collect();
-        let ops = diff_slices(&old_keys, &new_keys);
+        let ops = match precomputed_ops {
+            Some(ops) => ops,
+            None => {
+                let old_keys: Vec<&TokenKey> = old_tokens.iter().map(|t| &t.key).collect();
+                let new_keys: Vec<&TokenKey> = new_tokens.iter().map(|t| &t.key).collect();
+                diff_slices(&old_keys, &new_keys)
+            }
+        };
 
         // Detach all non-pPr children of `new_p`; we will re-insert markers
         // and rebuilt runs/revisions cleanly.
@@ -1675,6 +1715,12 @@ impl Ctx<'_> {
                             let start_nj = nj;
                             while i < ops.len() {
                                 if let DiffOp::Equal(oi2, nj2) = ops[i] {
+                                    if oi2 > start_oi
+                                        && old_bm_idx < old_only_bms.len()
+                                        && old_only_bms[old_bm_idx].before_token <= oi2
+                                    {
+                                        break;
+                                    }
                                     if nj2 > start_nj
                                         && marker_idx < markers.len()
                                         && markers[marker_idx].before_token <= nj2
@@ -1779,13 +1825,20 @@ impl Ctx<'_> {
                                 let mut text = String::new();
                                 let start_oi = oi;
                                 while i < ops.len() {
-                                    if let DiffOp::Delete(oi2) = ops[i]
-                                        && let TokenPayload::Text(s) = &old_tokens[oi2].payload
-                                        && old_tokens[oi2].rpr == old_tokens[start_oi].rpr
-                                    {
-                                        text.push_str(s);
-                                        i += 1;
-                                        continue;
+                                    if let DiffOp::Delete(oi2) = ops[i] {
+                                        if oi2 > start_oi
+                                            && old_bm_idx < old_only_bms.len()
+                                            && old_only_bms[old_bm_idx].before_token <= oi2
+                                        {
+                                            break;
+                                        }
+                                        if let TokenPayload::Text(s) = &old_tokens[oi2].payload
+                                            && old_tokens[oi2].rpr == old_tokens[start_oi].rpr
+                                        {
+                                            text.push_str(s);
+                                            i += 1;
+                                            continue;
+                                        }
                                     }
                                     break;
                                 }
