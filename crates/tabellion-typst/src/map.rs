@@ -282,6 +282,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 let mut bold = ctx.clone();
                 bold.marks.bold = true;
                 let mut content = self.inlines(&item.term, s, &bold, "a term")?;
+                self.count_text(c.span(), 1)?;
                 push_text(&mut content, " ", ctx.marks.clone());
                 content.extend(self.inlines(&item.description, s, ctx, "a term")?);
                 blocks.push(paragraph(content, None));
@@ -306,7 +307,9 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                         return Err(self.unsupported(c.span(), "a quote attributed to a label"));
                     }
                 };
-                let mut content = vec![Inline::text("\u{2014} ")];
+                const ATTR_PREFIX: &str = "\u{2014} ";
+                self.count_text(c.span(), ATTR_PREFIX.len())?;
+                let mut content = vec![Inline::text(ATTR_PREFIX)];
                 content.extend(self.inlines(
                     self.cx.arenas.content.alloc(who.clone()),
                     s,
@@ -703,6 +706,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         }
         if let Some(q) = c.to_packed::<QuoteElem>() {
             let marks = self.marks(s, ctx)?;
+            self.count_text(c.span(), "\u{201C}".len() + "\u{201D}".len())?;
             push_text(out, "\u{201C}", marks.clone());
             self.inlines_into(&q.body, s, ctx, "a quote", out)?;
             push_text(out, "\u{201D}", marks);

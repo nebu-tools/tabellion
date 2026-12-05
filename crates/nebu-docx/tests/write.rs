@@ -2417,3 +2417,68 @@ fn inserting_after_a_replacement_reuses_no_occupied_name() {
     );
     assert_eq!(doc.read_part(&part).unwrap(), b);
 }
+
+#[test]
+fn heading_and_images_without_styles_part_allocate_unique_rids() {
+    let ct = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let rels = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let body = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Start.</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
+  </w:body>
+</w:document>"#;
+    let bytes = support::zip(
+        &[
+            ("[Content_Types].xml", ct.as_slice()),
+            ("_rels/.rels", rels.as_slice()),
+            ("word/document.xml", body.as_slice()),
+        ],
+        false,
+    );
+    let mut doc = Document::from_bytes(bytes).unwrap();
+    let a = support::base64(&png(40, 30));
+    let b = support::base64(&png(60, 20));
+    let c = content(json!([
+        {"type": "image", "image": {"data": a}},
+        {"type": "heading", "level": 1, "content": [{"type": "text", "text": "Title"}]},
+        {"type": "image", "image": {"data": b}}
+    ]));
+    doc.insert(Place::End, &c.blocks, &WriteOptions::for_content(&c, None))
+        .unwrap();
+    let out = doc.to_bytes().unwrap();
+    valid(&out);
+
+    let mut reopened = Document::from_bytes(out).unwrap();
+    let doc_rels = reopened.relationships("word/document.xml").unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for r in &doc_rels {
+        assert!(
+            seen.insert(r.id.clone()),
+            "duplicate rId {} in {:?}",
+            r.id,
+            doc_rels
+        );
+    }
+    assert!(
+        doc_rels.iter().any(|r| r.kind.ends_with("/styles")),
+        "expected styles relationship in {doc_rels:?}"
+    );
+    assert_eq!(
+        doc_rels
+            .iter()
+            .filter(|r| r.kind.ends_with("/image"))
+            .count(),
+        2,
+        "expected two image relationships in {doc_rels:?}"
+    );
+}

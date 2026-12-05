@@ -28,15 +28,10 @@ impl Session<'_> {
     ) -> Result<String, Error> {
         let g = grid(t).map_err(|e| Error::Invalid(format!("{path}: {e}")))?;
         let style = match &t.style {
-            Some(name) => {
-                let defs = self.opts.table_styles.clone();
-                self.book
-                    .table_style(doc, &defs, name)
-                    .map_err(|e| match e {
-                        Error::Invalid(m) => Error::Invalid(format!("{path}.style: {m}")),
-                        e => e,
-                    })?
-            }
+            Some(name) => self.table_style_ref(doc, name).map_err(|e| match e {
+                Error::Invalid(m) => Error::Invalid(format!("{path}.style: {m}")),
+                e => e,
+            })?,
             None => match self.style_ref(doc, Role::Table)? {
                 Some(id) => id,
                 None => self

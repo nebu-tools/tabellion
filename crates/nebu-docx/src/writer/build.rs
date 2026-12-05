@@ -117,7 +117,22 @@ impl Session<'_> {
         role: Role,
     ) -> Result<Option<String>, Error> {
         let roles = self.opts.roles.clone();
-        self.book.role(doc, &roles, role)
+        self.book
+            .role(doc, &roles, role, &mut |doc, src, kind, target| {
+                rel_in(&mut self.rels, doc, src, kind, target)
+            })
+    }
+
+    pub(crate) fn table_style_ref(
+        &mut self,
+        doc: &mut Document,
+        name: &str,
+    ) -> Result<String, Error> {
+        let defs = self.opts.table_styles.clone();
+        self.book
+            .table_style(doc, &defs, name, &mut |doc, src, kind, target| {
+                rel_in(&mut self.rels, doc, src, kind, target)
+            })
     }
 
     fn p_style(
@@ -594,51 +609,7 @@ impl Session<'_> {
         kind: &str,
         target: Target<'_>,
     ) -> Result<String, Error> {
-        let src = source.to_lowercase();
-        let key = |kind: &str, external: bool, t: &str| {
-            format!(
-                "{kind}|{}",
-                if external {
-                    t.to_string()
-                } else {
-                    t.to_lowercase()
-                }
-            )
-        };
-        if !self.rels.contains_key(&src) {
-            let list = doc.relationships(source)?;
-            let next = list
-                .iter()
-                .filter_map(|r| r.id.strip_prefix("rId")?.parse::<u64>().ok())
-                .max()
-                .unwrap_or(0)
-                + 1;
-            let mut known = std::collections::HashMap::new();
-            for r in list {
-                let t = match (&r.part, r.external) {
-                    (_, true) => key(&r.kind, true, &r.target),
-                    (Some(p), false) => key(&r.kind, false, p),
-                    (None, false) => continue,
-                };
-                known.entry(t).or_insert(r.id);
-            }
-            self.rels.insert(src.clone(), (next, known));
-        }
-        let k = match target {
-            Target::Part(p) => key(kind, false, doc.part_name(p).unwrap_or(p)),
-            Target::External(u) => key(kind, true, u),
-        };
-        let Some((next, known)) = self.rels.get_mut(&src) else {
-            return Err(Error::Invalid("no relationships read".into()));
-        };
-        if let Some(id) = known.get(&k) {
-            return Ok(id.clone());
-        }
-        let id = format!("rId{next}");
-        *next += 1;
-        known.insert(k, id.clone());
-        doc.add_relationship_as(source, &id, kind, target)?;
-        Ok(id)
+        rel_in(&mut self.rels, doc, source, kind, target)
     }
 
     /// A picture as a run.
@@ -651,4 +622,58 @@ impl Session<'_> {
     ) -> Result<String, Error> {
         super::media::picture(self, doc, image, ctx, path)
     }
+}
+
+pub(crate) fn rel_in(
+    rels: &mut std::collections::HashMap<String, (u64, std::collections::HashMap<String, String>)>,
+    doc: &mut Document,
+    source: &str,
+    kind: &str,
+    target: Target<'_>,
+) -> Result<String, Error> {
+    let src = source.to_lowercase();
+    let key = |kind: &str, external: bool, t: &str| {
+        format!(
+            "{kind}|{}",
+            if external {
+                t.to_string()
+            } else {
+                t.to_lowercase()
+            }
+        )
+    };
+    if !rels.contains_key(&src) {
+        let list = doc.relationships(source)?;
+        let next = list
+            .iter()
+            .filter_map(|r| r.id.strip_prefix("rId")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut known = std::collections::HashMap::new();
+        for r in list {
+            let t = match (&r.part, r.external) {
+                (_, true) => key(&r.kind, true, &r.target),
+                (Some(p), false) => key(&r.kind, false, p),
+                (None, false) => continue,
+            };
+            known.entry(t).or_insert(r.id);
+        }
+        rels.insert(src.clone(), (next, known));
+    }
+    let k = match target {
+        Target::Part(p) => key(kind, false, doc.part_name(p).unwrap_or(p)),
+        Target::External(u) => key(kind, true, u),
+    };
+    let Some((next, known)) = rels.get_mut(&src) else {
+        return Err(Error::Invalid("no relationships read".into()));
+    };
+    if let Some(id) = known.get(&k) {
+        return Ok(id.clone());
+    }
+    let id = format!("rId{next}");
+    doc.add_relationship_as(source, &id, kind, target)?;
+    *next += 1;
+    known.insert(k, id.clone());
+    Ok(id)
 }

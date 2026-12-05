@@ -265,6 +265,22 @@ fn the_mapping_stops_at_the_content_limits() {
     let err = convert(&Input::text("`123456789`").with_limits(limits)).unwrap_err();
     assert!(matches!(err, Error::Limit { .. }), "{err}");
     assert!(err.to_string().contains("max_bytes"), "{err}");
+    // Generated quote marks and attribution prefix count against max_bytes.
+    let mut limits = Limits::default();
+    limits.content.max_bytes = 0;
+    let err = convert(&Input::text("#quote[]").with_limits(limits.clone())).unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_bytes"), "{err}");
+    let err = convert(&Input::text("#quote(block: true, attribution: [])[]").with_limits(limits))
+        .unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_bytes"), "{err}");
+    // Generated math delimiters count against max_bytes too.
+    let mut limits = Limits::default();
+    limits.content.max_bytes = 1;
+    let err = convert(&Input::text("$ vec(x) $").with_limits(limits)).unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_bytes"), "{err}");
     // Nesting depth: zero rejects even a plain paragraph.
     let mut limits = Limits::default();
     limits.content.max_depth = 0;

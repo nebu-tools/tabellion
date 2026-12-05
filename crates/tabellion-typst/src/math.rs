@@ -19,6 +19,7 @@ use typst_library::math::{
 };
 use typst_library::routines::RealizationKind;
 use typst_library::text::{LinebreakElem, SpaceElem, TextElem};
+use typst_syntax::Span;
 
 use crate::Error;
 use crate::map::Mapper;
@@ -182,7 +183,7 @@ fn element<'a>(
             rows.push(cells);
         }
         let delim = mat.delim.get(s);
-        return Ok(in_delims(&matrix(&rows), delim.open(), delim.close()));
+        return in_delims(m, c.span(), &matrix(&rows), delim.open(), delim.close());
     }
     if let Some(v) = c.to_packed::<VecElem>() {
         let mut rows = Vec::new();
@@ -190,7 +191,7 @@ fn element<'a>(
             rows.push(vec![body(m, cell, s, false)?]);
         }
         let delim = v.delim.get(s);
-        return Ok(in_delims(&matrix(&rows), delim.open(), delim.close()));
+        return in_delims(m, c.span(), &matrix(&rows), delim.open(), delim.close());
     }
     if let Some(cases) = c.to_packed::<CasesElem>() {
         if cases.reverse.get(s) {
@@ -201,7 +202,7 @@ fn element<'a>(
             rows.push(vec![body(m, cell, s, false)?]);
         }
         let delim = cases.delim.get(s);
-        return Ok(in_delims(&matrix(&rows), delim.open(), None));
+        return in_delims(m, c.span(), &matrix(&rows), delim.open(), None);
     }
     if let Some(p) = c.to_packed::<PrimesElem>() {
         let text = primes(p.count);
@@ -477,12 +478,22 @@ fn matrix(rows: &[Vec<String>]) -> String {
     out
 }
 
-fn in_delims(inner: &str, open: Option<char>, close: Option<char>) -> String {
+fn in_delims(
+    m: &mut Mapper<'_, '_, '_>,
+    span: Span,
+    inner: &str,
+    open: Option<char>,
+    close: Option<char>,
+) -> Result<String, Error> {
+    let bytes = open.map_or(0, char::len_utf8) + close.map_or(0, char::len_utf8);
+    if bytes > 0 {
+        m.count_text(span, bytes)?;
+    }
     let open = open.map(|c| attr(&c.to_string())).unwrap_or_default();
     let close = close.map(|c| attr(&c.to_string())).unwrap_or_default();
-    format!(
+    Ok(format!(
         "<m:d><m:dPr><m:begChr m:val=\"{open}\"/><m:endChr m:val=\"{close}\"/></m:dPr><m:e>{inner}</m:e></m:d>"
-    )
+    ))
 }
 
 fn primes(n: usize) -> String {

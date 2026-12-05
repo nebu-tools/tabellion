@@ -220,6 +220,13 @@ fn ops(r: &mut Rng, start: &Start) -> Vec<Op> {
     let mut out = Vec::new();
     for k in 0..(1 + r.below(5)) {
         let text = format!("q{k} by Tanager.");
+        if targets.is_empty() {
+            out.push(match r.below(2) {
+                0 => Op::End(text),
+                _ => Op::ReplaceTable(text),
+            });
+            continue;
+        }
         let i = targets[r.below(targets.len())];
         out.push(match r.below(6) {
             0 => Op::Before(i, text),
@@ -420,4 +427,9 @@ proptest! {
     fn two_authors_settle_as_word_settles(seed in any::<u64>()) {
         check(seed);
     }
+}
+
+#[test]
+fn all_deleted_paragraphs_seed_passes() {
+    check(2946789657247909365);
 }

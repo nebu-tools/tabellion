@@ -22,13 +22,22 @@ Darwin)
     if [ -z "$r_bin" ] || [ ! -x "$r_bin" ]; then
         r_bin="R"
     fi
+    macos_min=""
     if command -v "$r_bin" >/dev/null 2>&1 || [ -x "$r_bin" ]; then
         r_flags="$("$r_bin" CMD config CFLAGS 2>/dev/null || true) $("$r_bin" CMD config SHLIB_CFLAGS 2>/dev/null || true) $("$r_bin" CMD config CC 2>/dev/null || true) $("$r_bin" CMD config LDFLAGS 2>/dev/null || true) $("$r_bin" CMD config SHLIB_LD 2>/dev/null || true) $("$r_bin" CMD config SHLIB_LDFLAGS 2>/dev/null || true)"
-        macos_min="$(printf '%s\n' "$r_flags" | sed -n -e 's/.*-mmacosx-version-min=\([0-9][0-9.]*\).*/\1/p' -e 's/.*-mmacos-version-min=\([0-9][0-9.]*\).*/\1/p' | head -n 1)"
-        if [ -n "$macos_min" ]; then
-            printf 'RUST_BUILD_ENV = MACOSX_DEPLOYMENT_TARGET="$${MACOSX_DEPLOYMENT_TARGET:-%s}"\n' "$macos_min" >> src/Makevars.platform
-        fi
+        macos_min="$(printf '%s\n' "$r_flags" | sed -n -e 's/.*-mmacosx-version-min=\([0-9][0-9.]*\).*/\1/p' | head -n 1)"
     fi
+    if [ -z "$macos_min" ]; then
+        case "$(uname -m)" in
+        arm64 | aarch64)
+            macos_min="11.0"
+            ;;
+        *)
+            macos_min="10.13"
+            ;;
+        esac
+    fi
+    printf 'RUST_BUILD_ENV = MACOSX_DEPLOYMENT_TARGET="$${MACOSX_DEPLOYMENT_TARGET:-%s}"\n' "$macos_min" >> src/Makevars.platform
     ;;
 *)
     printf 'PKG_LIBS = $(RUSTLIB) -lgcc_s -lutil -lrt -lpthread -lm -ldl\n' > src/Makevars.platform
