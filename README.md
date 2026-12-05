@@ -318,10 +318,29 @@ status 4 and 5 when it reaches them), and `--author NAME`, which writes
 the content as a tracked insertion.
 `tabellion fields IN OUT` recomputes `SEQ` and plain `REF` results.
 `tabellion tables FILE DIR` and `tabellion images FILE DIR` write each
-table as a CSV file and each embedded picture as a file. `tabellion
-accept IN OUT` and `tabellion reject IN OUT` settle tracked changes, of
+table as a CSV file and each embedded picture as a file. `tabellion accept IN OUT` and `tabellion reject IN OUT` settle tracked changes, of
 one `--author` or of all; `replace --author NAME` tracks its change. `tabellion bench FILE --find TEXT --with TEXT`
 times a replacement without writing anything.
+
+`tabellion fill IN OUT` fills a template's fields and content slots in one
+step. `--pack FILE` loads a TOML pack (see [`samples/report.pack.toml`](samples/report.pack.toml))
+that pins template SHA-256 digests, maps style roles, caption labels, fields,
+number formats, extra protected prefixes and post-build checks. `--set KEY=VALUE`
+fills fields across body, headers and footers; repeatable `--at SLOT` pairs
+with `--typst FILE` or `--content FILE` to fill placeholder slots; `--track`
+or `--author NAME` tracks the edits; `--strict` fails without writing when
+pack checks report remaining placeholders or example text.
+
+`tabellion apply IN OPS.JSON OUT` runs a JSON list of document operations
+(`set_cells`, `replace`, `insert`, `replace_text`, `set_caption`,
+`replace_image`, `delete`, `update_fields`) atomically: if any target,
+protection rule, foreign pending revision or structural boundary fails,
+nothing is written. Changes are tracked by default unless `"track": false`
+is set, and operations targeting `#index` block ids require `"sha256"`.
+
+By default, with or without a pack, content controls whose tag starts with
+`siglum:cite:` or `siglum:bibliography` are protected: edits refuse to
+change, replace, remove or cut through them unless `allow_protected` is set.
 
 `tabellion roundtrip IN OUT` opens a document, saves it unchanged and checks
 that the copy is the same file, byte for byte:

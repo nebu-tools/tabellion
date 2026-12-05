@@ -30,6 +30,8 @@ mod archive;
 pub mod content;
 mod cost;
 mod document;
+pub mod ops;
+pub mod pack;
 mod package;
 mod sha256;
 mod view;
@@ -38,7 +40,9 @@ pub mod xml;
 
 pub use content::{Content, ContentLimits};
 pub use document::{Document, Relationship, Target};
+pub use pack::Pack;
 pub use view::*;
+pub use writer::protect::{DEFAULT_PROTECTED_PREFIXES, ProtectionOptions, is_protected_tag};
 pub use writer::revise;
 pub use writer::{
     Captions, EditSession, Inserted, Place, Role, RoleSource, Roles, TableStyle, Track,
@@ -163,6 +167,13 @@ pub enum Error {
     ForeignRevision {
         /// Who made the pending change.
         authors: Vec<String>,
+    },
+    /// An edit would change, replace, remove or cut through a protected
+    /// content control or protected block.
+    #[error("cannot edit protected content control {tag:?}; allow_protected is required")]
+    Protected {
+        /// The protected tag or block kind name.
+        tag: String,
     },
 }
 

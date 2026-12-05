@@ -1,0 +1,79 @@
+# Pack describing samples/report-template.docx.
+
+[pack]
+name = "report"
+version = "0.1.0"
+language = "en-GB"
+
+[[template]]
+id = "report"
+file = "report-template.docx"
+sha256 = "858d292ea98cd934c7f8445b5e20baa47239d6088dcd26119b553db5cd1ed105"
+
+[styles]
+body = "Body Text"
+caption = "Caption"
+figure = "Figure"
+list_bullet = "List Bullet"
+list_number = "List Number"
+footnotes = "Footnote Text"
+footnote_reference = "Footnote Reference"
+table_text = "Table Text"
+default_table_style = "Report Table"
+hyperlink = "Hyperlink"
+
+[styles.headings]
+1 = "Heading 1"
+2 = "Heading 2"
+3 = "Heading 3"
+
+[styles.toc]
+1 = "TOC 1"
+2 = "TOC 2"
+
+[[kind]]
+name = "title"
+style = "Title"
+required = true
+heading = true
+
+[[kind]]
+name = "slot"
+pattern = '^\{\{[A-Za-z0-9_-]+\}\}$'
+fill = true
+
+[captions]
+figure = "Figure"
+table = "Table"
+equation = "Equation"
+separator = ": "
+table_position = "above"
+figure_position = "below"
+derive_figure_caption_from_table = false
+
+[fields.author]
+placeholder = "{{author}}"
+parts = ["body", "headers", "footers"]
+
+[fields.date]
+placeholder = "{{date}}"
+parts = ["body", "headers", "footers"]
+
+[numbers]
+decimal = "."
+thousands = ","
+missing = "—"
+interval = "{low} to {high}"
+small_p = "< 0.001"
+digits = 2
+
+[checks]
+placeholders = ['\{\{[^}]+\}\}']
+example_text = ['The summary goes here\.', 'Describe the survey sites']
+
+[protect]
+# siglum:cite: and siglum:bibliography are protected by default.
+prefixes = []
+
+[tracking]
+author = "Tabellion"

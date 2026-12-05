@@ -21,7 +21,8 @@ mod ids;
 pub(crate) mod media;
 mod notes;
 mod numbering;
-mod place;
+pub(crate) mod place;
+pub mod protect;
 pub mod revise;
 mod roles;
 mod session;
@@ -159,6 +160,11 @@ pub struct WriteOptions {
     pub track: Option<Track>,
     /// Bounds on the content.
     pub limits: ContentLimits,
+    /// Allow editing, replacing, or removing protected content controls.
+    pub allow_protected: bool,
+    /// Extra content-control tag prefixes to protect in addition to the
+    /// defaults (`siglum:cite:` and `siglum:bibliography`).
+    pub protected_prefixes: Vec<String>,
 }
 
 impl WriteOptions {
@@ -229,11 +235,20 @@ impl Document {
     /// headers and footers, and `TOC` / Table of Figures entries) and
     /// returns how many distinct fields changed. Layout-dependent fields
     /// (`PAGE`, `NUMPAGES`, `PAGEREF`, `SECTIONPAGES`, `DATE`/`TIME`,
-    /// `INCLUDETEXT`, `INCLUDEPICTURE`) keep their results. When nothing
-    /// changes, nothing is written and every part stays byte-identical.
+    /// `INCLUDETEXT`, `INCLUDEPICTURE`) keep their results. Fields inside
+    /// protected content controls are skipped. When nothing changes, nothing
+    /// is written and every part stays byte-identical.
     pub fn update_fields(&mut self) -> Result<usize, Error> {
+        self.update_fields_with_options(&protect::ProtectionOptions::default())
+    }
+
+    /// Like [`Document::update_fields`], with explicit protection options.
+    pub fn update_fields_with_options(
+        &mut self,
+        opts: &protect::ProtectionOptions,
+    ) -> Result<usize, Error> {
         let backup = self.snapshot();
-        match fields::update_all(self) {
+        match fields::update_all(self, opts.allow_protected, &opts.protected_prefixes) {
             // No counter advance: refreshing field results allocates no
             // document ids.
             Ok(n) => Ok(n),

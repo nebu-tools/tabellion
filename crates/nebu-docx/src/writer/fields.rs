@@ -637,7 +637,18 @@ pub(crate) fn update(
         .collect();
     let main = s.main.clone();
     let empty = HashMap::new();
-    update_inner(doc, &main, &labels, nodes, deleted, false, &empty, None)
+    update_inner(
+        doc,
+        &main,
+        &labels,
+        nodes,
+        deleted,
+        false,
+        &empty,
+        None,
+        false,
+        &[],
+    )
 }
 
 /// Footnote or endnote numbering configuration from `settings.xml` or `sectPr`.
@@ -1355,7 +1366,11 @@ fn resolve_styleref_in_section(
 /// `REF` (plain, `\h`, `\n`, `\r`, `\w`, `\t`, `\*`), `NOTEREF`, `STYLEREF`
 /// (in body, headers and footers), and `TOC` / Table of Figures entries.
 /// Returns how many distinct fields changed.
-pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
+pub(crate) fn update_all(
+    doc: &mut Document,
+    allow_protected: bool,
+    protected_prefixes: &[String],
+) -> Result<usize, Error> {
     let main = doc.main_part().to_string();
     let (levels, styles, list_contexts, header_footer_ranges, extra_note_parts, default_tab_twips) = {
         let v = doc.views()?;
@@ -1434,6 +1449,8 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
         true,
         &headings,
         Some(&mut extra),
+        allow_protected,
+        protected_prefixes,
     )?;
 
     // Phase C: TOC and Table of Figures/Tables. If any TOC changed, run a
@@ -1445,6 +1462,8 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
         &extra.styles,
         &extra.list_contexts,
         default_tab_twips,
+        allow_protected,
+        protected_prefixes,
     )?;
     total_changed += toc_changed;
     if toc_changed > 0 {
@@ -1457,6 +1476,8 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
             true,
             &headings,
             Some(&mut extra),
+            allow_protected,
+            protected_prefixes,
         )?;
         total_changed += stab;
         if stab > 0 {
@@ -1466,6 +1487,8 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
                 &extra.styles,
                 &extra.list_contexts,
                 default_tab_twips,
+                allow_protected,
+                protected_prefixes,
             )?;
         }
     }
@@ -1531,6 +1554,8 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
                 &final_texts,
                 &final_bm_para,
                 &extra,
+                allow_protected,
+                protected_prefixes,
             )?;
         }
 
@@ -1547,8 +1572,16 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
             .filter_map(|r| r.part)
             .collect();
         for part in note_parts {
-            total_changed +=
-                update_story_part(doc, &part, None, &final_texts, &final_bm_para, &extra)?;
+            total_changed += update_story_part(
+                doc,
+                &part,
+                None,
+                &final_texts,
+                &final_bm_para,
+                &extra,
+                allow_protected,
+                protected_prefixes,
+            )?;
         }
     }
 
@@ -1558,6 +1591,7 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
 /// Updates `STYLEREF`, `REF`, and `NOTEREF` fields inside a non-body story
 /// part (header, footer, footnotes, endnotes). Touches nothing when no field
 /// changes so untouched parts stay byte-identical.
+#[allow(clippy::too_many_arguments)]
 fn update_story_part(
     doc: &mut Document,
     part: &str,
@@ -1565,6 +1599,8 @@ fn update_story_part(
     body_texts: &HashMap<String, String>,
     body_bm_para: &HashMap<String, NodeId>,
     extra: &ExtraContext,
+    allow_protected: bool,
+    protected_prefixes: &[String],
 ) -> Result<usize, Error> {
     let t = doc.xml(part)?;
     let root = t.root_element();
@@ -1629,7 +1665,13 @@ fn update_story_part(
     if writes.is_empty() {
         return Ok(0);
     }
-    let (changed, _) = apply_field_writes(t, &collected.fields, writes)?;
+    let (changed, _) = apply_field_writes(
+        t,
+        &collected.fields,
+        writes,
+        allow_protected,
+        protected_prefixes,
+    )?;
     Ok(changed)
 }
 
@@ -1643,6 +1685,8 @@ fn update_inner(
     all: bool,
     headings: &HashMap<NodeId, u8>,
     mut extra: Option<&mut ExtraContext>,
+    allow_protected: bool,
+    protected_prefixes: &[String],
 ) -> Result<usize, Error> {
     let inserted: HashSet<NodeId> = nodes.iter().flatten().copied().collect();
     // Label bookmarks always start with `_ref` (matched by prefix in
@@ -1664,6 +1708,8 @@ fn update_inner(
             all,
             headings,
             extra.as_deref_mut(),
+            allow_protected,
+            protected_prefixes,
         )?;
         return Ok(changed);
     }
@@ -1684,6 +1730,8 @@ fn update_inner(
             all,
             headings,
             extra.as_deref_mut(),
+            allow_protected,
+            protected_prefixes,
         )?;
         if written.is_empty() {
             break;
@@ -1800,6 +1848,8 @@ fn update_once(
     all: bool,
     headings: &HashMap<NodeId, u8>,
     mut extra: Option<&mut ExtraContext>,
+    allow_protected: bool,
+    protected_prefixes: &[String],
 ) -> Result<((usize, Vec<usize>), usize), Error> {
     let budget = doc.limits().max_total_size;
     let t = doc.xml(main)?;
@@ -2262,20 +2312,47 @@ fn update_once(
         }
     }
     writes.extend(extra_writes);
-    let (changed, written) = apply_field_writes(t, &fields, writes)?;
+    let (changed, written) =
+        apply_field_writes(t, &fields, writes, allow_protected, protected_prefixes)?;
     Ok(((changed, written), fields.len()))
+}
+
+fn field_is_protected(t: &Tree, f: &Field, protected_prefixes: &[String]) -> Result<bool, Error> {
+    for &n in f
+        .simple
+        .iter()
+        .chain(f.end_mark.iter())
+        .chain(f.end.iter())
+        .chain(f.texts.iter())
+        .chain(f.seps.iter())
+    {
+        if super::protect::protected_ancestor(t, n, protected_prefixes)?.is_some() {
+            return Ok(true);
+        }
+    }
+    if let Some(p) = f.para
+        && super::protect::protected_ancestor(t, p, protected_prefixes)?.is_some()
+    {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn apply_field_writes(
     t: &mut Tree,
     fields: &[Field],
     writes: Vec<(usize, String)>,
+    allow_protected: bool,
+    protected_prefixes: &[String],
 ) -> Result<(usize, Vec<usize>), Error> {
     let mut changed = 0;
     let mut written: Vec<usize> = vec![];
     for (i, v) in writes {
         let f = &fields[i];
         if f.in_code && f.texts.is_empty() && f.seps.is_empty() {
+            continue;
+        }
+        if !allow_protected && field_is_protected(t, f, protected_prefixes)? {
             continue;
         }
         if !f.inside {

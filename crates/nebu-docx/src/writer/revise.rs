@@ -173,6 +173,41 @@ struct Piece {
     text: String,
     /// Why it cannot be replaced, if it cannot.
     blocked: Option<&'static str>,
+    /// Protected content-control tag blocking this piece, if any.
+    protected: Option<String>,
+}
+
+/// Options controlling text replacement protection rules.
+#[derive(Debug, Clone, Default)]
+pub struct ReplaceOptions {
+    /// Allow editing inside protected content controls.
+    pub allow_protected: bool,
+    /// Extra protected content-control tag prefixes (in addition to defaults).
+    pub protected_prefixes: Vec<String>,
+}
+
+/// Validates the replacement string and optional tracking metadata.
+fn validate_with(with: &str, rev: Option<&Track>) -> Result<(), Error> {
+    use crate::xml::chars::check_chars;
+    if let Some(c) = with
+        .chars()
+        .find(|c| *c == '\t' || *c == '\n' || *c == '\r')
+    {
+        return Err(Error::Invalid(format!(
+            "cannot replace across {c:?} in --with: tabs and line ends are not text a run holds"
+        )));
+    }
+    if let Err(e) = check_chars(with) {
+        return Err(Error::Invalid(format!("cannot use --with text: {e}")));
+    }
+    if let Some(rev) = rev {
+        for (flag, s) in [("author", &rev.author), ("date", &rev.date)] {
+            if let Err(e) = check_chars(s) {
+                return Err(Error::Invalid(format!("cannot use tracking {flag}: {e}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Checks the replacement strings before a sweep: the find text must
@@ -230,11 +265,48 @@ pub fn replace_in_paragraph(
     with: &str,
     rev: Option<&Track>,
 ) -> Result<usize, Error> {
+    replace_in_paragraph_with_options(doc, para, find, with, rev, &ReplaceOptions::default())
+}
+
+/// Like [`replace_in_paragraph`], with explicit protection options.
+pub fn replace_in_paragraph_with_options(
+    doc: &mut Document,
+    para: NodeId,
+    find: &str,
+    with: &str,
+    rev: Option<&Track>,
+    opts: &ReplaceOptions,
+) -> Result<usize, Error> {
     // The single-paragraph path skips the document snapshot: its
     // per-paragraph undo log already rolls back a failed match, and a
     // whole-package copy would blow the replacement time budget.
     validate(find, with, rev)?;
-    let mut report = replace_each(doc, &[para], find, with, rev)?;
+    let mut report = replace_each(doc, &[para], &MatchMode::Literal(find), with, rev, opts)?;
+    if let Some((_, error)) = report.refused.pop() {
+        return Err(error);
+    }
+    Ok(report.replaced.pop().map(|(_, n)| n).unwrap_or(0))
+}
+
+/// Replaces `find` with `with` in `para`, considering only text after the
+/// last field in the paragraph.
+pub fn replace_after_last_field_in_paragraph_with_options(
+    doc: &mut Document,
+    para: NodeId,
+    find: &str,
+    with: &str,
+    rev: Option<&Track>,
+    opts: &ReplaceOptions,
+) -> Result<usize, Error> {
+    validate(find, with, rev)?;
+    let mut report = replace_each(
+        doc,
+        &[para],
+        &MatchMode::AfterLastField(find),
+        with,
+        rev,
+        opts,
+    )?;
     if let Some((_, error)) = report.refused.pop() {
         return Err(error);
     }
@@ -269,9 +341,21 @@ pub fn replace_all(
     with: &str,
     rev: Option<&Track>,
 ) -> Result<BatchReport, Error> {
+    replace_all_with_options(doc, paras, find, with, rev, &ReplaceOptions::default())
+}
+
+/// Like [`replace_all`], with explicit protection options.
+pub fn replace_all_with_options(
+    doc: &mut Document,
+    paras: &[NodeId],
+    find: &str,
+    with: &str,
+    rev: Option<&Track>,
+    opts: &ReplaceOptions,
+) -> Result<BatchReport, Error> {
     validate(find, with, rev)?;
     let backup = doc.snapshot();
-    match replace_each(doc, paras, find, with, rev) {
+    match replace_each(doc, paras, &MatchMode::Literal(find), with, rev, opts) {
         Ok(report) => {
             if report.refused.is_empty() {
                 Ok(report)
@@ -287,14 +371,49 @@ pub fn replace_all(
     }
 }
 
+/// Like [`replace_all_with_options`], matching a regex against each
+/// paragraph's text so anchors and boundaries apply per paragraph.
+pub fn replace_all_regex_with_options(
+    doc: &mut Document,
+    paras: &[NodeId],
+    re: &regex::Regex,
+    with: &str,
+    rev: Option<&Track>,
+    opts: &ReplaceOptions,
+) -> Result<BatchReport, Error> {
+    validate_with(with, rev)?;
+    let backup = doc.snapshot();
+    match replace_each(doc, paras, &MatchMode::Regex(re), with, rev, opts) {
+        Ok(report) => {
+            if report.refused.is_empty() {
+                Ok(report)
+            } else {
+                doc.restore(backup);
+                Ok(report)
+            }
+        }
+        Err(error) => {
+            doc.restore(backup);
+            Err(error)
+        }
+    }
+}
+
+enum MatchMode<'a> {
+    Literal(&'a str),
+    AfterLastField(&'a str),
+    Regex(&'a regex::Regex),
+}
+
 /// The sweep itself: groups paragraphs by part, seeds every scope in
 /// one walk, and replaces right to left within each paragraph.
 fn replace_each(
     doc: &mut Document,
     paras: &[NodeId],
-    find: &str,
+    mode: &MatchMode<'_>,
     with: &str,
     rev: Option<&Track>,
+    opts: &ReplaceOptions,
 ) -> Result<BatchReport, Error> {
     use std::collections::HashMap;
     let stories = place::stories(doc)?;
@@ -377,7 +496,9 @@ fn replace_each(
                 ));
                 continue;
             };
-            match replace_one(doc, &part, scope, seed, para, find, with, rev, &mut ids) {
+            match replace_one(
+                doc, &part, scope, seed, para, mode, with, rev, opts, &mut ids,
+            ) {
                 Ok(n) => report.replaced.push((para, n)),
                 Err(e) => report.refused.push((para, e)),
             }
@@ -396,9 +517,10 @@ fn replace_one(
     scope: NodeId,
     seed: i32,
     para: NodeId,
-    find: &str,
+    mode: &MatchMode<'_>,
     with: &str,
     rev: Option<&Track>,
+    opts: &ReplaceOptions,
     ids: &mut Option<Ids>,
 ) -> Result<usize, Error> {
     {
@@ -420,16 +542,37 @@ fn replace_one(
     // text, and text outside the chosen alternate-content branch, is left
     // out entirely. Field ownership starts from the story, so a field
     // that began in an earlier paragraph still holds its result here.
-    let (pieces, offsets) = {
+    let (pieces, offsets, after_field) = {
         let tree = doc.xml(part)?;
-        pieces_of(tree, scope, seed, para, rev)?
+        pieces_of(tree, scope, seed, para, rev, opts)?
     };
     let haystack: String = pieces.iter().map(|p| p.text.as_str()).collect();
-    let mut matches = Vec::new();
-    let mut from = 0;
-    while let Some(at) = haystack[from..].find(find) {
-        matches.push(from + at);
-        from += at + find.len();
+    let mut matches: Vec<(usize, usize)> = Vec::new();
+    match mode {
+        MatchMode::Literal(find) => {
+            let mut from = 0;
+            while let Some(at) = haystack[from..].find(find) {
+                matches.push((from + at, find.len()));
+                from += at + find.len();
+            }
+        }
+        MatchMode::AfterLastField(find) => {
+            if let Some(tail) = haystack.get(after_field..) {
+                if tail.ends_with(find) {
+                    matches.push((haystack.len() - find.len(), find.len()));
+                } else if let Some(at) = tail.rfind(find) {
+                    matches.push((after_field + at, find.len()));
+                }
+            }
+        }
+        MatchMode::Regex(re) => {
+            for m in re.find_iter(&haystack) {
+                let s = m.as_str();
+                if !s.is_empty() {
+                    matches.push((m.start(), m.len()));
+                }
+            }
+        }
     }
     if matches.is_empty() {
         return Ok(0);
@@ -438,17 +581,8 @@ fn replace_one(
     // move: an edit never touches a field marker outside the paragraph.
     {
         let tree = doc.xml(part)?;
-        for start in &matches {
-            locate(
-                tree,
-                scope,
-                para,
-                &pieces,
-                &offsets,
-                *start,
-                find.len(),
-                rev,
-            )?;
+        for &(start, len) in &matches {
+            locate(tree, scope, para, &pieces, &offsets, start, len, rev)?;
         }
     }
     // One paragraph log rolls the paragraph back if a match fails:
@@ -476,19 +610,9 @@ fn replace_one(
     // Right to left, so an edit never moves an earlier match. Each match
     // walks the paragraph afresh, so every node and offset is current;
     // the undo log puts the document back if one fails.
-    for start in matches.into_iter().rev() {
+    for (start, len) in matches.into_iter().rev() {
         match apply_match(
-            doc,
-            part,
-            scope,
-            seed,
-            para,
-            start,
-            find.len(),
-            with,
-            rev,
-            ids,
-            &mut undo,
+            doc, part, scope, seed, para, start, len, with, rev, opts, ids, &mut undo,
         ) {
             Ok(()) => count += 1,
             Err(e) => {
@@ -615,16 +739,19 @@ fn pieces_of(
     seed: i32,
     para: NodeId,
     rev: Option<&Track>,
-) -> Result<(Vec<Piece>, Vec<usize>), Error> {
+    opts: &ReplaceOptions,
+) -> Result<(Vec<Piece>, Vec<usize>, usize), Error> {
     // A paragraph the views do not show has no replaceable text. The
     // nested-block rule does not apply here: cells hold paragraphs.
     if excluded(tree, scope, para, false)? {
-        return Ok((Vec::new(), vec![0]));
+        return Ok((Vec::new(), vec![0], 0));
     }
     let mut depth = seed;
     // The text nodes in order with the field depth at each: replay the
-    // markers as they come.
+    // markers as they come. Also record how many text nodes preceded the last
+    // field boundary so empty cached fields still advance `after_field`.
     let mut texts: Vec<(NodeId, bool)> = Vec::new();
+    let mut last_field_text_end = 0usize;
     for node in tree.descendants(para)? {
         if tree.is(node, Some(W), "fldChar")? {
             if excluded(tree, para, node, false)? {
@@ -632,8 +759,19 @@ fn pieces_of(
             }
             match tree.attribute(node, Some(W), "fldCharType")?.as_deref() {
                 Some("begin") => depth += 1,
-                Some("end") => depth = (depth - 1).max(0),
+                Some("end") => {
+                    depth = (depth - 1).max(0);
+                    if depth == 0 {
+                        last_field_text_end = texts.len();
+                    }
+                }
                 _ => {}
+            }
+            continue;
+        }
+        if tree.is(node, Some(W), "fldSimple")? {
+            if !excluded(tree, para, node, false)? {
+                last_field_text_end = texts.len();
             }
             continue;
         }
@@ -645,8 +783,11 @@ fn pieces_of(
         }
     }
     let mut pieces: Vec<Piece> = Vec::new();
-    for (node, owned) in texts {
+    let mut after_field = 0usize;
+    let mut byte_pos = 0usize;
+    for (idx, (node, owned)) in texts.into_iter().enumerate() {
         let mut blocked: Option<&'static str> = if owned { Some("a field") } else { None };
+        let mut protected: Option<String> = None;
         // Insertions, moves and content controls hold the paragraph from
         // above it too: a tracked-inserted paragraph is wrapped in `w:ins`
         // around the paragraph itself. Walk to the story container, not
@@ -677,8 +818,27 @@ fn pieces_of(
                         blocked = blocked.or(Some("a moved revision"));
                     }
                 }
-                Some((Some(W), "sdt" | "sdtContent")) => {
-                    blocked = blocked.or(Some("a content control"))
+                Some((Some(W), "sdt")) => {
+                    let tag = super::protect::sdt_tag(tree, a)?;
+                    if let Some(tag) = tag
+                        && super::protect::is_protected_tag(&tag, &opts.protected_prefixes)
+                    {
+                        if !opts.allow_protected {
+                            protected = protected.or(Some(tag));
+                        }
+                    } else {
+                        blocked = blocked.or(Some("a content control"));
+                    }
+                }
+                Some((Some(W), "sdtContent")) => {
+                    // Defer to the enclosing w:sdt check above; if there is no
+                    // enclosing w:sdt, treat as a generic content control.
+                    let has_sdt = tree
+                        .parent(a)?
+                        .is_some_and(|p| tree.is(p, Some(W), "sdt").unwrap_or(false));
+                    if !has_sdt {
+                        blocked = blocked.or(Some("a content control"));
+                    }
                 }
                 _ => {}
             }
@@ -693,17 +853,22 @@ fn pieces_of(
         if text.is_empty() {
             continue;
         }
+        byte_pos += text.len();
+        if idx < last_field_text_end || blocked == Some("a field") {
+            after_field = byte_pos;
+        }
         pieces.push(Piece {
             node: if is_tab { None } else { Some(node) },
             text,
             blocked,
+            protected,
         });
     }
     let mut offsets = vec![0usize];
     for piece in &pieces {
         offsets.push(offsets.last().expect("an offset") + piece.text.len());
     }
-    Ok((pieces, offsets))
+    Ok((pieces, offsets, after_field))
 }
 
 /// A match located in a fresh walk: the indices of its first and last
@@ -770,6 +935,9 @@ fn locate(
     }
     // Every covered piece must be editable.
     for piece in &pieces[first..=last] {
+        if let Some(tag) = &piece.protected {
+            return Err(Error::Protected { tag: tag.clone() });
+        }
         if let Some(why) = piece.blocked {
             return Err(Error::Invalid(format!(
                 "cannot replace text that contains {why}"
@@ -1012,11 +1180,12 @@ fn apply_match(
     len: usize,
     with: &str,
     rev: Option<&Track>,
+    opts: &ReplaceOptions,
     ids: &mut Option<Ids>,
     undo: &mut Vec<Undo>,
 ) -> Result<(), Error> {
     let tree = doc.xml(part)?;
-    let (pieces, offsets) = pieces_of(tree, scope, seed, para, rev)?;
+    let (pieces, offsets, _) = pieces_of(tree, scope, seed, para, rev, opts)?;
     let located = locate(tree, scope, para, &pieces, &offsets, start, len, rev)?;
     let end = start + len;
     // Split the boundary text nodes so the covered ones hold exactly
