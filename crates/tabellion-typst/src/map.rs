@@ -58,6 +58,11 @@ pub(crate) struct Mapper<'m, 'a, 'e> {
     pub(crate) warnings: Vec<Warning>,
     pub(crate) table_styles: Vec<TableStyleDef>,
     pending: Option<Pending<'a>>,
+    /// Elements realised and cells read so far, against
+    /// `ContentLimits::max_items`.
+    items: usize,
+    /// Bytes of text so far, against `ContentLimits::max_bytes`.
+    text_bytes: usize,
 }
 
 impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
@@ -67,6 +72,8 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             warnings: Vec::new(),
             table_styles: Vec::new(),
             pending: None,
+            items: 0,
+            text_bytes: 0,
         }
     }
 
@@ -96,6 +103,42 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             styles,
         )
         .map_err(|e| crate::diagnostic_error(cx.world, &e))
+        .and_then(|pairs| {
+            self.count(content.span(), pairs.len())?;
+            Ok(pairs)
+        })
+    }
+
+    /// Counts `n` more items, and stops at the engine's limit: the content
+    /// would be refused when it is written, so the rest is not built.
+    pub(crate) fn count(&mut self, span: Span, n: usize) -> Result<(), Error> {
+        self.items = self.items.saturating_add(n);
+        let max = self.cx.world.limits().content.max_items;
+        if self.items > max {
+            return Err(Error::Limit {
+                place: self.cx.place(span),
+                message: format!(
+                    "the source makes more than {max} blocks, inlines, rows and cells \
+                     (ContentLimits::max_items)"
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    /// Counts bytes of text against the engine's limit.
+    fn count_text(&mut self, span: Span, n: usize) -> Result<(), Error> {
+        self.text_bytes = self.text_bytes.saturating_add(n);
+        let max = self.cx.world.limits().content.max_bytes;
+        if self.text_bytes > max {
+            return Err(Error::Limit {
+                place: self.cx.place(span),
+                message: format!(
+                    "the source makes more than {max} bytes of text (ContentLimits::max_bytes)"
+                ),
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn unsupported(&self, span: Span, what: impl Into<String>) -> Error {
@@ -428,6 +471,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         out: &mut Vec<Inline>,
     ) -> Result<(), Error> {
         if let Some(t) = c.to_packed::<TextElem>() {
+            self.count_text(c.span(), t.text.len())?;
             let marks = self.marks(s, ctx)?;
             push_text(out, &t.text, marks);
             return Ok(());

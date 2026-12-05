@@ -127,3 +127,25 @@ write("tracked", function(doc) {
   changed$Visits[2] <- 10L
   by(pip, set_cells, "tab-visits", changed)
 })
+
+# Numbers on the decimal mark: negative numbers, missing values,
+# thousands marks and very long numbers, with "." and with "," as the
+# decimal mark. tools/word/decimal.sh measures in Word where each
+# number's decimal mark stands.
+write("decimal", function(doc) {
+  style <- table_style("Decimal Check", numbers = "decimal",
+                       header = list(bold = TRUE), bottom = rule(0.5, "000000"))
+  numbers <- data.frame(
+    Signs = c(-1.5, 22.25, -1500.125, NA, 0),
+    Thousands = c(1234567.5, -2.25, NA, 1e6, 0.125),
+    Long = c(123456789012345.5, 1.25, -98765432109.125, 0, NA),
+    Whole = c(12L, -3L, NA, 123456L, 0L)
+  )
+  # Cells of a list column are formatted one by one, so their decimals
+  # differ: this column gets the decimal tab stop.
+  numbers$Mixed <- list(1.5, 22.25, -1500.125, NULL, 0)
+  add_table(doc, numbers, style = style, big_mark = ",", na = "–",
+            caption = "Decimal marks", label = "tab-decimal")
+  add_table(doc, numbers, style = style, decimal_mark = ",", big_mark = ".",
+            na = "–", caption = "Decimal commas", label = "tab-decimal-comma")
+})

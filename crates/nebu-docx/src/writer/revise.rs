@@ -1360,13 +1360,26 @@ pub fn settle(doc: &mut Document, accept: bool, author: Option<&str>) -> Result<
     Ok(settled)
 }
 
-/// Settles the marks on table rows and paragraph marks, after the text.
+/// Settles the marks on table rows, cells and paragraph marks, after the
+/// text.
 ///
-/// A row inserted and rejected, or deleted and accepted, goes, and a table
-/// left without rows goes with it. A paragraph mark inserted and
-/// rejected, or deleted and accepted, joins its paragraph to the next
-/// one, as in Word; a paragraph with nothing left in it goes. A mark that
-/// stays loses its record.
+/// A mark may carry an insertion and a deletion at once, often by two
+/// authors: a paragraph or row that one author inserted and another
+/// deleted before the first change was accepted. Every record on a mark
+/// settles together, so the order does not matter; the outcome is what
+/// Word gives. The mark goes if an insertion on it is rejected or a
+/// deletion on it is accepted, and with it every record it carries;
+/// otherwise the settled records go and the mark stays with the rest.
+/// With an author, only that author's records settle, under the same
+/// rule: accepting another author's deletion of your insertion takes
+/// the mark away, rejecting it leaves your insertion.
+///
+/// A row whose mark goes is removed, and a table left without rows goes
+/// with it; a cell whose mark goes is removed, and a row left without
+/// cells goes. A paragraph mark that goes joins its paragraph to the next
+/// one, as in Word: before a table, to the first paragraph of its first
+/// cell. The last paragraph of a container goes when nothing is left in
+/// it and the container has another.
 fn settle_marks(
     tree: &mut Tree,
     root: NodeId,
@@ -1374,12 +1387,6 @@ fn settle_marks(
     author: Option<&str>,
     settled: &mut usize,
 ) -> Result<(), Error> {
-    let mine = |tree: &Tree, rec: NodeId| -> Result<bool, Error> {
-        Ok(match author {
-            None => true,
-            Some(want) => revision_author(tree, rec)?.as_deref() == Some(want),
-        })
-    };
     let rows: Vec<NodeId> = tree
         .descendants(root)?
         .filter(|&n| tree.is(n, Some(W), "tr").unwrap_or(false))
@@ -1391,15 +1398,7 @@ fn settle_marks(
         let Some(pr) = tree.child(row, Some(W), "trPr")? else {
             continue;
         };
-        let Some((rec, inserted)) = mark_record(tree, pr)? else {
-            continue;
-        };
-        if !mine(tree, rec)? {
-            continue;
-        }
-        *settled += 1;
-        if inserted == accept {
-            tree.detach(rec)?;
+        if !settle_mark(tree, pr, ("ins", "del"), accept, author, settled)? {
             continue;
         }
         let table = tree.parent(row)?;
@@ -1408,6 +1407,34 @@ fn settle_marks(
             && tree.child(table, Some(W), "tr")?.is_none()
         {
             tree.detach(table)?;
+        }
+    }
+    let cells: Vec<NodeId> = tree
+        .descendants(root)?
+        .filter(|&n| tree.is(n, Some(W), "tc").unwrap_or(false))
+        .collect();
+    for cell in cells {
+        if !attached(tree, root, cell)? {
+            continue;
+        }
+        let Some(pr) = tree.child(cell, Some(W), "tcPr")? else {
+            continue;
+        };
+        if !settle_mark(tree, pr, ("cellIns", "cellDel"), accept, author, settled)? {
+            continue;
+        }
+        let row = tree.parent(cell)?;
+        tree.detach(cell)?;
+        if let Some(row) = row
+            && tree.child(row, Some(W), "tc")?.is_none()
+        {
+            let table = tree.parent(row)?;
+            tree.detach(row)?;
+            if let Some(table) = table
+                && tree.child(table, Some(W), "tr")?.is_none()
+            {
+                tree.detach(table)?;
+            }
         }
     }
     let paragraphs: Vec<NodeId> = tree
@@ -1424,15 +1451,7 @@ fn settle_marks(
         let Some(rpr) = tree.child(ppr, Some(W), "rPr")? else {
             continue;
         };
-        let Some((rec, inserted)) = mark_record(tree, rpr)? else {
-            continue;
-        };
-        if !mine(tree, rec)? {
-            continue;
-        }
-        *settled += 1;
-        tree.detach(rec)?;
-        if inserted == accept {
+        if !settle_mark(tree, rpr, ("ins", "del"), accept, author, settled)? {
             continue;
         }
         // The mark goes: what the paragraph holds joins the next one.
@@ -1479,29 +1498,84 @@ fn settle_marks(
     Ok(())
 }
 
-/// The insertion or deletion record among a mark's properties.
-fn mark_record(tree: &Tree, pr: NodeId) -> Result<Option<(NodeId, bool)>, Error> {
+/// Settles every record on one mark's properties `pr`, whose insertion
+/// and deletion elements are named `names`, and says whether the mark
+/// goes. The records settled leave the properties; when the mark goes,
+/// all of them do.
+fn settle_mark(
+    tree: &mut Tree,
+    pr: NodeId,
+    names: (&str, &str),
+    accept: bool,
+    author: Option<&str>,
+    settled: &mut usize,
+) -> Result<bool, Error> {
+    let mut records = Vec::new();
     for c in tree.elements(pr)? {
-        if tree.is(c, Some(W), "ins")? {
-            return Ok(Some((c, true)));
-        }
-        if tree.is(c, Some(W), "del")? {
-            return Ok(Some((c, false)));
+        let inserted = if tree.is(c, Some(W), names.0)? {
+            true
+        } else if tree.is(c, Some(W), names.1)? {
+            false
+        } else {
+            continue;
+        };
+        let mine = match author {
+            None => true,
+            Some(want) => revision_author(tree, c)?.as_deref() == Some(want),
+        };
+        records.push((c, inserted, mine));
+    }
+    let chosen = records.iter().filter(|r| r.2).count();
+    if chosen == 0 {
+        return Ok(false);
+    }
+    *settled += chosen;
+    let goes = records
+        .iter()
+        .any(|&(_, inserted, mine)| mine && inserted != accept);
+    for (rec, _, mine) in records {
+        if mine || goes {
+            tree.detach(rec)?;
         }
     }
-    Ok(None)
+    Ok(goes)
 }
 
-/// The paragraph right after this one in the same container.
+/// Whether a mark's properties record a deletion already: a mark that is
+/// deleted is not deleted again.
+fn deleted_already(tree: &Tree, pr: NodeId) -> Result<bool, Error> {
+    Ok(tree.child(pr, Some(W), "del")?.is_some())
+}
+
+/// The paragraph that a paragraph joins when its mark goes: the next one
+/// in the same container or, when a table follows, the first paragraph of
+/// its first cell, as Word joins them.
 fn next_paragraph(tree: &Tree, p: NodeId) -> Result<Option<NodeId>, Error> {
     let Some(parent) = tree.parent(p)? else {
         return Ok(None);
     };
-    let mut after = tree.elements(parent)?.skip_while(|&c| c != p).skip(1);
-    match after.next() {
-        Some(n) if tree.is(n, Some(W), "p")? => Ok(Some(n)),
-        _ => Ok(None),
+    let mut next = tree.elements(parent)?.skip_while(|&c| c != p).nth(1);
+    while let Some(n) = next {
+        if tree.is(n, Some(W), "p")? {
+            return Ok(Some(n));
+        }
+        if !tree.is(n, Some(W), "tbl")? {
+            return Ok(None);
+        }
+        // The table's first row, its first cell, its first block.
+        let row = tree.child(n, Some(W), "tr")?;
+        let cell = match row {
+            Some(r) => tree.child(r, Some(W), "tc")?,
+            None => None,
+        };
+        next = match cell {
+            Some(c) => tree
+                .elements(c)?
+                .find(|&b| !tree.is(b, Some(W), "tcPr").unwrap_or(true)),
+            None => None,
+        };
     }
+    Ok(None)
 }
 
 /// Marks a block as deleted by a tracked change, as Word does when a
@@ -1543,7 +1617,7 @@ pub(crate) fn mark_deleted(
                     pr
                 }
             };
-            if mark_record(tree, pr)?.is_some_and(|(_, ins)| !ins) {
+            if deleted_already(tree, pr)? {
                 continue;
             }
             let del = tree.create_element(Some(W), "w:del")?;
@@ -1655,7 +1729,7 @@ fn delete_paragraph(tree: &mut Tree, p: NodeId, rev: &Track, ids: &mut Ids) -> R
             r
         }
     };
-    if mark_record(tree, rpr)?.is_some_and(|(_, ins)| !ins) {
+    if deleted_already(tree, rpr)? {
         return Ok(());
     }
     let del = tree.create_element(Some(W), "w:del")?;
@@ -1737,11 +1811,13 @@ fn settle_node(
     settle_children(tree, root, node, accept, author, settled)
 }
 
-/// Drops a hyperlink, a field or an equation that a settlement left with
-/// nothing in it, and an equation paragraph left without equations.
+/// Drops a hyperlink, a field, an equation or another author's insertion
+/// or deletion that a settlement left with nothing in it, and an equation
+/// paragraph left without equations: accepting a deletion of text that
+/// another author inserted removes the insertion with it, as in Word.
 fn drop_emptied(tree: &mut Tree, mut node: Option<NodeId>) -> Result<(), Error> {
     while let Some(n) = node {
-        let empty_container = (["hyperlink", "fldSimple", "smartTag"]
+        let empty_container = (["hyperlink", "fldSimple", "smartTag", "ins", "del"]
             .iter()
             .any(|l| tree.is(n, Some(W), l).unwrap_or(false))
             || tree.is(n, Some(M_NS), "oMath")?)

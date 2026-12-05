@@ -8,7 +8,7 @@
 //! after every save; Word's own `Tables.Add` writes a fixed layout too.
 
 use crate::content::{Align, Block, CellBorders, NumberAlign, Table, VerticalAlign, grid};
-use crate::view::StyleKind;
+use crate::view::{StyleKind, style_key};
 use crate::{Document, Error};
 
 use super::roles::{Role, border_xml};
@@ -207,6 +207,17 @@ impl Session<'_> {
     /// Each cell's alignment, with the numbers of body rows aligned as the
     /// table's style definition asks, and the decimal tab stop of each
     /// column that has cells aligned on the decimal mark.
+    ///
+    /// Word puts a decimal tab on the decimal symbol of the reader's
+    /// Windows region settings, not on the mark the document uses: in a
+    /// Word that reads "," as the decimal symbol, `1,500.25` stands on
+    /// its comma. So a column whose numbers all have the same number of
+    /// digits after their decimal mark is aligned right, which puts the
+    /// marks under one another in every Word; only a column whose numbers
+    /// differ there gets the tab stop. The decimal mark of a column is
+    /// read from its numbers: the later of `.` and `,` where a number has
+    /// both, the other one where a number has one of them twice, else the
+    /// one there is.
     fn number_aligns(
         &self,
         t: &Table,
@@ -217,13 +228,13 @@ impl Session<'_> {
             self.opts
                 .table_styles
                 .iter()
-                .find(|d| d.name.eq_ignore_ascii_case(name))
+                .find(|d| style_key(&d.name) == style_key(name))
         });
         let numbers = def.and_then(|d| d.numbers);
         let size = def.and_then(|d| d.size).unwrap_or(11.0);
         let mut aligns: Vec<Vec<Option<Align>>> = Vec::with_capacity(t.rows.len());
-        // The widest fraction of each column's decimal cells, in characters.
-        let mut fraction: Vec<Option<usize>> = vec![None; g.columns];
+        // The texts of each column's cells aligned on the decimal mark.
+        let mut decimal: Vec<Vec<(usize, usize, String)>> = vec![Vec::new(); g.columns];
         for (r, row) in t.rows.iter().enumerate() {
             let mut out = Vec::with_capacity(row.cells.len());
             for (k, cell) in row.cells.iter().enumerate() {
@@ -240,31 +251,81 @@ impl Session<'_> {
                     });
                 }
                 if align == Some(Align::Decimal) && cell.column_span == 1 {
-                    let digits = text.as_deref().map(fraction_digits).unwrap_or(0);
                     let col = g.starts[r][k];
-                    let f = &mut fraction[col];
-                    *f = Some(f.unwrap_or(0).max(digits));
+                    decimal[col].push((r, k, text.unwrap_or_default()));
                 }
                 out.push(align);
             }
             aligns.push(out);
         }
-        // A digit is about half the size wide; the stop stands so that the
-        // widest fraction ends at the cell's padding.
+        // A digit is about half the size wide.
         let digit = size * 0.55 * 20.0;
         let padding = (PADDING * 20.0) as i64;
-        let decimal_at = fraction
-            .iter()
-            .enumerate()
-            .map(|(c, f)| {
-                f.map(|digits| {
-                    let width = cols.get(c).copied().unwrap_or(0) - 2 * padding;
-                    let tail = ((digits as f64 + 0.5) * digit).round() as i64;
-                    (width - tail).max(0)
-                })
-            })
-            .collect();
+        let mut decimal_at = vec![None; g.columns];
+        for (c, cells) in decimal.iter().enumerate() {
+            if cells.is_empty() {
+                continue;
+            }
+            // Text that is no number, such as a mark for a missing value,
+            // goes where the numbers go and decides nothing.
+            let numbers = cells
+                .iter()
+                .map(|(_, _, t)| t.as_str())
+                .filter(|t| is_number(t));
+            let mark = decimal_mark(numbers.clone());
+            let parts: Vec<(usize, usize)> = numbers.map(|t| split_at_mark(t, mark)).collect();
+            if parts
+                .iter()
+                .all(|p| p.1 == parts.first().map_or(0, |f| f.1))
+            {
+                for (r, k, _) in cells {
+                    aligns[*r][*k] = Some(Align::Right);
+                }
+                continue;
+            }
+            // The stop stands so that the widest fraction ends at the
+            // cell's padding, and moves right if the widest whole part
+            // would not fit before it.
+            let width = cols.get(c).copied().unwrap_or(0) - 2 * padding;
+            let tail = parts.iter().map(|p| p.1).max().unwrap_or(0);
+            let head = parts.iter().map(|p| p.0).max().unwrap_or(0);
+            let at = width - ((tail as f64 + 0.5) * digit).round() as i64;
+            let needed = ((head as f64 + 0.5) * digit).round() as i64;
+            decimal_at[c] = Some(at.max(needed).min(width).max(0));
+        }
         (aligns, decimal_at)
+    }
+}
+
+/// The decimal mark of a column's numbers: the later of `.` and `,`
+/// where a number has both, the other one where a number has one of them
+/// twice, else the one there is, else `.`.
+fn decimal_mark<'t>(texts: impl Iterator<Item = &'t str> + Clone) -> char {
+    for t in texts.clone() {
+        if let (Some(p), Some(c)) = (t.rfind('.'), t.rfind(',')) {
+            return if p > c { '.' } else { ',' };
+        }
+    }
+    for t in texts.clone() {
+        if t.matches('.').count() > 1 {
+            return ',';
+        }
+        if t.matches(',').count() > 1 {
+            return '.';
+        }
+    }
+    if texts.clone().any(|t| t.contains(',')) {
+        return ',';
+    }
+    '.'
+}
+
+/// The characters before and after the decimal mark.
+fn split_at_mark(text: &str, mark: char) -> (usize, usize) {
+    let t = text.trim();
+    match t.rfind(mark) {
+        Some(i) => (t[..i].chars().count(), t[i + 1..].chars().count()),
+        None => (t.chars().count(), 0),
     }
 }
 
@@ -299,15 +360,6 @@ pub(crate) fn is_number(text: &str) -> bool {
             .is_some_and(|c| c.is_ascii_digit() || c == '.' || c == ',')
         && t.chars()
             .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ' ' | '\u{a0}' | '\u{202f}'))
-}
-
-/// The characters after the decimal mark, the last `.` or `,`.
-fn fraction_digits(text: &str) -> usize {
-    let t = text.trim();
-    match t.rfind(['.', ',']) {
-        Some(i) => t[i + 1..].chars().count(),
-        None => 0,
-    }
 }
 
 fn cell_borders(b: &CellBorders) -> String {

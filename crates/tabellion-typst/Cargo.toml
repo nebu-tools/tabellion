@@ -18,6 +18,7 @@ typst-utils = "0.15"
 comemo = "0.5"
 ecow = "0.2"
 thiserror.workspace = true
+cap-std = "4.0.3"
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -620,6 +620,95 @@ fn table_styles_resolve_in_order_and_are_never_overwritten() {
 }
 
 #[test]
+fn table_style_names_compare_as_word_compares_them() {
+    // Word finds "Compact Data" by "compact data" and " Compact Data ",
+    // refuses to add either beside it, and keeps "Compact  Data" apart.
+    let def = |name: &str| nebu_docx::content::TableStyleDef {
+        name: name.into(),
+        band_fill: Some(nebu_docx::content::Color::new("FFF2CC").unwrap()),
+        ..Default::default()
+    };
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    // The template's Report Table, by another case and with spaces.
+    let id = doc
+        .ensure_table_style(&TableStyle::Defined(Box::new(def(" report TABLE "))))
+        .unwrap();
+    assert_eq!(id, "ReportTable");
+    assert_eq!(doc.to_bytes().unwrap(), support::sample());
+    let table = |style: &str| json!({"type": "table", "style": style, "rows": [{"cells": [{"content": []}]}]});
+    let c = content(json!({
+        "blocks": [table(" Compact Data "), table("compact data"), table("Compact  Data")],
+        "table_styles": [def(" Compact Data "), def("Compact  Data")]
+    }));
+    let r = doc
+        .insert(Place::End, &c.blocks, &WriteOptions::for_content(&c, None))
+        .unwrap();
+    assert_eq!(
+        r.styles_added,
+        vec!["Compact Data", "Compact  Data"],
+        "{r:?}"
+    );
+    let out = doc.to_bytes().unwrap();
+    valid(&out);
+    let body = String::from_utf8(support::entry(&out, "word/document.xml")).unwrap();
+    assert_eq!(
+        body.matches(r#"<w:tblStyle w:val="CompactData"/>"#).count(),
+        2
+    );
+    assert_eq!(
+        body.matches(r#"<w:tblStyle w:val="CompactData2"/>"#)
+            .count(),
+        1
+    );
+    let styles = String::from_utf8(support::entry(&out, "word/styles.xml")).unwrap();
+    assert!(
+        styles.contains(r#"<w:name w:val="Compact Data"/>"#),
+        "the name is trimmed"
+    );
+}
+
+#[test]
+fn numbers_on_the_decimal_mark_align_right_unless_their_decimals_differ() {
+    let column = |texts: &[&str]| {
+        let rows: Vec<_> = texts
+            .iter()
+            .map(|t| json!({"cells": [{"content": [{"type": "paragraph", "content": [{"type": "text", "text": t}]}]}]}))
+            .collect();
+        let c = content(json!({
+            "blocks": [{"type": "table", "style": "Decimal", "header_rows": 1, "rows": rows}],
+            "table_styles": [{"name": "Decimal", "numbers": "decimal"}]
+        }));
+        let out = insert(support::sample(), &c, |_| Place::End);
+        valid(&out);
+        String::from_utf8(support::entry(&out, "word/document.xml")).unwrap()
+    };
+    let tab = r#"<w:tab w:val="decimal""#;
+    // The same digits after the mark: right, which every Word aligns
+    // whatever its decimal symbol. A dash for a missing value is no
+    // number: the style's alignment of numbers leaves it alone.
+    let xml = column(&["n", "-1.500", "22.250", "-1,500.125", "\u{2013}"]);
+    assert!(!xml.contains(tab), "a tab for uniform decimals");
+    assert_eq!(xml.matches(r#"<w:jc w:val="right"/>"#).count(), 3, "{xml}");
+    // Thousands marks, read from the column: "," twice is no decimal mark.
+    let xml = column(&["n", "1,234,567", "12", "123,456"]);
+    assert!(!xml.contains(tab));
+    let xml = column(&["n", "1.234.567,5", "2,25", "0,125"]);
+    assert!(xml.contains(tab), "decimals differ: a tab");
+    // The stop leaves room for the widest whole part.
+    let xml = column(&["n", "123456789012345678901234567890.5", "1.25"]);
+    let at: i64 = xml
+        .split(r#"<w:tab w:val="decimal" w:pos=""#)
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(at > 30 * 110, "{at}");
+}
+
+#[test]
 fn pictures_are_stored_once_and_sized_to_the_text_width() {
     let big = support::base64(&png(4000, 1000));
     let svg =

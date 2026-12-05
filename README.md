@@ -86,6 +86,15 @@ with a warning. The `tabellion` Typst package, built in as
 has `table-style` and `styled-table`, so Typst and Word share table
 styles.
 
+Typst source is a program, and it runs in the caller's process. It reads
+files only under its directory, refuses a symbolic link out of it, and
+imports no package but the built-in one unless the caller names a package
+directory; nothing is downloaded. Time and memory are bounded only on
+request: `insert --typst FILE --timeout SECONDS --max-memory MB` on the
+command line, and `add_typst(..., timeout =, max_memory =)` in R, run the
+evaluation in a child process that is stopped at the limit. DESIGN.md,
+"What bounds an evaluation", has the details.
+
 ### The R package
 
 [`r/tabellion`](r/tabellion) is the R interface. It opens a template,
@@ -297,8 +306,10 @@ Methods
 Describe the survey sites, the counting method and the data here.
 ```
 
-`tabellion insert` also takes `--typst FILE`, a Typst file, and
-`--author NAME`, which writes the content as a tracked insertion.
+`tabellion insert` also takes `--typst FILE`, a Typst file, with
+`--timeout SECONDS` and `--max-memory MB` to bound its evaluation (exit
+status 4 and 5 when it reaches them), and `--author NAME`, which writes
+the content as a tracked insertion.
 `tabellion fields IN OUT` recomputes `SEQ` and plain `REF` results.
 `tabellion tables FILE DIR` and `tabellion images FILE DIR` write each
 table as a CSV file and each embedded picture as a file. `tabellion

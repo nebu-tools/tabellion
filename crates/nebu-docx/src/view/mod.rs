@@ -37,6 +37,7 @@ pub use numbering::{
     LevelOverride, Numbering, NumberingDefinition, NumberingInstance, NumberingLevel,
 };
 pub use reader::Views;
+pub(crate) use styles::style_key;
 pub use styles::{LocalName, Style, StyleKind, Styles, Toggle, Toggles};
 
 /// Which text tracked changes leave in the document.

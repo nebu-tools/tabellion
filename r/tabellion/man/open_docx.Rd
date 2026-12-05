@@ -18,6 +18,12 @@ the document held by the engine; the functions that change it take it
 first and return it invisibly, so calls pipe. Nothing is written until
 \code{\link[=save_docx]{save_docx()}}.
 }
+\details{
+A handle lives only in the R session that opened it. Saved with the
+workspace or with \code{\link[=saveRDS]{saveRDS()}} and restored, it holds no document, and
+every call with it is an error of class \code{tabellion_error_closed}, as
+after \code{\link[=close_docx]{close_docx()}}.
+}
 \examples{
 doc <- open_docx(system.file("examples", "report-template.docx", package = "tabellion"))
 doc

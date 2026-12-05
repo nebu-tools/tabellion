@@ -1,0 +1,917 @@
+{
+    "file":  "decimal.docx",
+    "opened":  true,
+    "error":  null,
+    "word_version":  "16.0 build 16.0.20326",
+    "compatibility_mode":  15,
+    "converted":  false,
+    "paragraphs":  [
+                       {
+                           "style":  "Title",
+                           "text":  "Breeding bird survey\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Body Text",
+                           "text":  "By {{author}}, {{date}}.\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 1",
+                           "text":  "Summary\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Body Text",
+                           "text":  "The summary goes here.\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 1",
+                           "text":  "Results\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Body Text",
+                           "text":  "{{results}}\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 1",
+                           "text":  "Methods\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Body Text",
+                           "text":  "Describe the survey sites, the counting method and the data here.\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Caption",
+                           "text":  "Table 1: Decimal marks\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Signs\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Thousands\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Long\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Whole\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Mixed\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-1.500\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1,234,567.500\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "123,456,789,012,345.50\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "12\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1.5\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "22.250\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-2.250\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1.25\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-3\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "22.25\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-1,500.125\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-98,765,432,109.12\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-1,500.125\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1,000,000.000\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0.00\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "123,456\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0.000\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0.125\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Caption",
+                           "text":  "Table 2: Decimal commas\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Signs\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Thousands\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Long\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Whole\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Mixed\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-1,500\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1.234.567,500\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "123.456.789.012.345,50\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "12\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1,5\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "22,250\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-2,250\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1,25\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-3\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "22,25\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-1.500,125\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-98.765.432.109,12\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "-1.500,125\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "1.000.000,000\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0,00\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "123.456\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0,000\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0,125\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "–\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "0\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r\u0007",
+                           "list":  "",
+                           "in_table":  true
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r",
+                           "list":  "",
+                           "in_table":  false
+                       }
+                   ],
+    "table_count":  2,
+    "tables":  [
+                   {
+                       "cells":  [
+                                     {
+                                         "row":  1,
+                                         "column":  1,
+                                         "text":  "Signs"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  2,
+                                         "text":  "Thousands"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  3,
+                                         "text":  "Long"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  4,
+                                         "text":  "Whole"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  5,
+                                         "text":  "Mixed"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  1,
+                                         "text":  "-1.500"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  2,
+                                         "text":  "1,234,567.500"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  3,
+                                         "text":  "123,456,789,012,345.50"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  4,
+                                         "text":  "12"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  5,
+                                         "text":  "1.5"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  1,
+                                         "text":  "22.250"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  2,
+                                         "text":  "-2.250"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  3,
+                                         "text":  "1.25"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  4,
+                                         "text":  "-3"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  5,
+                                         "text":  "22.25"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  1,
+                                         "text":  "-1,500.125"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  2,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  3,
+                                         "text":  "-98,765,432,109.12"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  4,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  5,
+                                         "text":  "-1,500.125"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  1,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  2,
+                                         "text":  "1,000,000.000"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  3,
+                                         "text":  "0.00"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  4,
+                                         "text":  "123,456"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  5,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  1,
+                                         "text":  "0.000"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  2,
+                                         "text":  "0.125"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  3,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  4,
+                                         "text":  "0"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  5,
+                                         "text":  "0"
+                                     }
+                                 ],
+                       "style":  "Decimal Check",
+                       "rows":  6,
+                       "columns":  5,
+                       "header_rows":  1,
+                       "heading_rows":  true,
+                       "row_bands":  true,
+                       "first_column":  false,
+                       "nested":  0
+                   },
+                   {
+                       "cells":  [
+                                     {
+                                         "row":  1,
+                                         "column":  1,
+                                         "text":  "Signs"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  2,
+                                         "text":  "Thousands"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  3,
+                                         "text":  "Long"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  4,
+                                         "text":  "Whole"
+                                     },
+                                     {
+                                         "row":  1,
+                                         "column":  5,
+                                         "text":  "Mixed"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  1,
+                                         "text":  "-1,500"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  2,
+                                         "text":  "1.234.567,500"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  3,
+                                         "text":  "123.456.789.012.345,50"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  4,
+                                         "text":  "12"
+                                     },
+                                     {
+                                         "row":  2,
+                                         "column":  5,
+                                         "text":  "1,5"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  1,
+                                         "text":  "22,250"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  2,
+                                         "text":  "-2,250"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  3,
+                                         "text":  "1,25"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  4,
+                                         "text":  "-3"
+                                     },
+                                     {
+                                         "row":  3,
+                                         "column":  5,
+                                         "text":  "22,25"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  1,
+                                         "text":  "-1.500,125"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  2,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  3,
+                                         "text":  "-98.765.432.109,12"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  4,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  4,
+                                         "column":  5,
+                                         "text":  "-1.500,125"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  1,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  2,
+                                         "text":  "1.000.000,000"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  3,
+                                         "text":  "0,00"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  4,
+                                         "text":  "123.456"
+                                     },
+                                     {
+                                         "row":  5,
+                                         "column":  5,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  1,
+                                         "text":  "0,000"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  2,
+                                         "text":  "0,125"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  3,
+                                         "text":  "–"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  4,
+                                         "text":  "0"
+                                     },
+                                     {
+                                         "row":  6,
+                                         "column":  5,
+                                         "text":  "0"
+                                     }
+                                 ],
+                       "style":  "Decimal Check",
+                       "rows":  6,
+                       "columns":  5,
+                       "header_rows":  1,
+                       "heading_rows":  true,
+                       "row_bands":  true,
+                       "first_column":  false,
+                       "nested":  0
+                   }
+               ],
+    "table_styles":  [
+                         {
+                             "name":  "Decimal Check",
+                             "builtin":  false
+                         },
+                         {
+                             "name":  "Report Table",
+                             "builtin":  false
+                         },
+                         {
+                             "name":  "Table Grid",
+                             "builtin":  true
+                         },
+                         {
+                             "name":  "Table Normal",
+                             "builtin":  true
+                         }
+                     ],
+    "captions":  {
+                     "Table":  [
+                                   "Table 1: Decimal marks",
+                                   "Table 2: Decimal commas"
+                               ],
+                     "Figure":  [
+
+                                ],
+                     "Equation":  [
+
+                                  ]
+                 },
+    "bookmarks":  [
+                      "_Ref_tab-decimal",
+                      "_Ref_tab-decimal-comma",
+                      "summary"
+                  ],
+    "fields_before":  [
+                          {
+                              "story":  1,
+                              "code":  "SEQ Table \\* ARABIC",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "SEQ Table \\* ARABIC",
+                              "result":  "2"
+                          },
+                          {
+                              "story":  9,
+                              "code":  "PAGE",
+                              "result":  "1"
+                          }
+                      ],
+    "fields_after":  [
+                         {
+                             "story":  1,
+                             "code":  "SEQ Table \\* ARABIC",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "SEQ Table \\* ARABIC",
+                             "result":  "2"
+                         },
+                         {
+                             "story":  9,
+                             "code":  "PAGE",
+                             "result":  "1"
+                         }
+                     ],
+    "references":  [
+
+                   ],
+    "footnotes":  [
+
+                  ],
+    "revisions":  [
+
+                  ],
+    "equations":  0,
+    "inline_shapes":  [
+
+                      ]
+}

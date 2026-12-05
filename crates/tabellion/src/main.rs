@@ -1,7 +1,11 @@
 //! The tabellion command line.
 
+mod bounded;
 mod inspect;
 mod layout;
+
+#[global_allocator]
+static ALLOC: tabellion_typst::memory::Counting = tabellion_typst::memory::Counting;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,7 +26,8 @@ const INTERNAL: u8 = 70;
     after_help = "Exit status: 0 on success, 1 if roundtrip finds the copy differs, 2 for a \
                   wrong command line, 3 if a file cannot be read or written, is not a Word \
                   document tabellion can read, or holds content that cannot be written where \
-                  asked, 70 for an internal error."
+                  asked, 4 if a Typst evaluation ran past --timeout, 5 if it needed more \
+                  memory than --max-memory, 70 for an internal error."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -105,6 +110,23 @@ enum Command {
         /// Write the new blocks as a tracked insertion by this author.
         #[arg(long, value_name = "AUTHOR")]
         author: Option<String>,
+        /// Stop the Typst evaluation after this many seconds (exit status
+        /// 4). It then runs in a child process of its own.
+        #[arg(long, value_name = "SECONDS", requires = "typst")]
+        timeout: Option<f64>,
+        /// Stop the Typst evaluation when it holds more than this many
+        /// megabytes of memory (exit status 5). It then runs in a child
+        /// process of its own.
+        #[arg(long, value_name = "MB", requires = "typst")]
+        max_memory: Option<u64>,
+    },
+    /// The child process of `insert --typst` with --timeout or
+    /// --max-memory: prints the content of a Typst file as JSON.
+    #[command(hide = true)]
+    EvalTypst {
+        file: PathBuf,
+        #[arg(long, value_name = "MB")]
+        max_memory: Option<u64>,
     },
     /// Update the results of fields without Word.
     ///
@@ -333,6 +355,7 @@ struct InsertArgs<'a> {
     replace: &'a Option<String>,
     at: &'a Option<String>,
     author: &'a Option<String>,
+    bounds: bounded::Bounds,
 }
 
 fn insert(a: InsertArgs<'_>) -> Result<bool, String> {
@@ -347,6 +370,7 @@ fn insert(a: InsertArgs<'_>) -> Result<bool, String> {
                 Content::from_json(&json).map_err(|e| format!("{}: {e}", path.display()))?;
             (path, content)
         }
+        (None, Some(path)) if a.bounds.any() => (path, bounded::content(path, a.bounds)?),
         (None, Some(path)) => {
             // Errors and warnings name the file and the line themselves.
             let input = tabellion_typst::Input::file(path).map_err(|e| e.to_string())?;
@@ -1386,6 +1410,8 @@ fn main() -> ExitCode {
                 replace,
                 at,
                 author,
+                timeout,
+                max_memory,
             } => insert(InsertArgs {
                 input,
                 output,
@@ -1396,7 +1422,18 @@ fn main() -> ExitCode {
                 replace,
                 at,
                 author,
+                bounds: bounded::Bounds {
+                    timeout: match timeout {
+                        Some(t) if !(t.is_finite() && *t > 0.0) => {
+                            return Err("--timeout takes a number of seconds above 0".into());
+                        }
+                        Some(t) => Some(std::time::Duration::from_secs_f64(*t)),
+                        None => None,
+                    },
+                    max_memory_mb: *max_memory,
+                },
             }),
+            Command::EvalTypst { file, max_memory } => bounded::child(file, *max_memory),
         }
     };
     match std::panic::catch_unwind(run) {
@@ -1404,7 +1441,7 @@ fn main() -> ExitCode {
         Ok(Ok(false)) => ExitCode::from(DIFFERS),
         Ok(Err(e)) => {
             eprintln!("tabellion: {e}");
-            ExitCode::from(FAILED)
+            ExitCode::from(bounded::EXIT.load(std::sync::atomic::Ordering::Relaxed))
         }
         Err(_) => ExitCode::from(INTERNAL),
     }

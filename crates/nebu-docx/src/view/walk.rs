@@ -392,9 +392,9 @@ enum Leave {
     Paragraph,
     Table,
     /// End a row, and the revision of its mark.
-    Row(Option<RevisionKind>),
+    Row(u8),
     /// End a cell of this span, and the revision of its mark.
-    Cell(u16, Option<RevisionKind>),
+    Cell(u16, u8),
 }
 
 struct Frame {
@@ -589,15 +589,12 @@ fn leave(tree: &Tree, st: &mut State<'_>, f: &Frame, sink: &mut impl Sink) -> Re
         Leave::Paragraph => {
             // The paragraph mark: a change to it, then its piece and the
             // end.
-            let mark = paragraph_mark_change(tree, f.node)?;
-            if let Some((_, m)) = mark {
-                sink.event(st, Event::Object(Kind::MarkChange, m))?;
-            }
             let mut p = st.piece(false);
-            if let Some((k, _)) = mark
-                && let Some(i) = slot(k)
-            {
-                p.revisions |= BITS[i];
+            for (k, m) in paragraph_mark_changes(tree, f.node)? {
+                sink.event(st, Event::Object(Kind::MarkChange, m))?;
+                if let Some(i) = slot(k) {
+                    p.revisions |= BITS[i];
+                }
             }
             p.hidden = mark_hidden(tree, f.node, st)?;
             st.shared.pieces.push(What::ParagraphEnd, p);
@@ -613,14 +610,14 @@ fn leave(tree: &Tree, st: &mut State<'_>, f: &Frame, sink: &mut impl Sink) -> Re
             st.push(What::RowEnd);
             sink.event(st, Event::End(Kind::Row, f.node))?;
             st.rows.pop();
-            if let Some(k) = mark {
+            for k in kinds(mark) {
                 st.close_revision(k);
             }
         }
         Leave::Cell(span, mark) => {
             sink.event(st, Event::End(Kind::Cell, f.node))?;
             st.push(What::CellEnd { span });
-            if let Some(k) = mark {
+            for k in kinds(mark) {
                 st.close_revision(k);
             }
         }
@@ -651,23 +648,25 @@ fn mark_hidden(tree: &Tree, p: NodeId, st: &State<'_>) -> Result<bool, Error> {
     Ok(t.has(Toggle::Hidden))
 }
 
-/// The revision of a paragraph mark: `w:pPr/w:rPr/w:ins` and the like.
-pub(crate) fn paragraph_mark_change(
+/// The revisions of a paragraph mark: `w:pPr/w:rPr/w:ins` and the like.
+/// A mark one author inserted and another deleted carries both.
+pub(crate) fn paragraph_mark_changes(
     tree: &Tree,
     p: NodeId,
-) -> Result<Option<(RevisionKind, NodeId)>, Error> {
+) -> Result<Vec<(RevisionKind, NodeId)>, Error> {
+    let mut out = Vec::new();
     let Some(ppr) = tree.child(p, Some(W), "pPr")? else {
-        return Ok(None);
+        return Ok(out);
     };
     let Some(rpr) = tree.child(ppr, Some(W), "rPr")? else {
-        return Ok(None);
+        return Ok(out);
     };
     for c in tree.elements(rpr)? {
         if let Some(k) = change_kind(tree, c)? {
-            return Ok(Some((k, c)));
+            out.push((k, c));
         }
     }
-    Ok(None)
+    Ok(out)
 }
 
 /// The kind of a revision element that holds content or marks a paragraph,
@@ -857,14 +856,31 @@ fn int_val(tree: &Tree, parent: Option<NodeId>, local: &str) -> Result<usize, Er
 }
 
 /// The revision mark among the children of a row's or cell's properties.
-fn mark_of(tree: &Tree, pr: Option<NodeId>) -> Result<Option<RevisionKind>, Error> {
-    let Some(pr) = pr else { return Ok(None) };
+/// The kinds of change a row's or cell's mark carries, as bits by
+/// [`slot`]: a row one author inserted and another deleted carries both.
+fn mark_of(tree: &Tree, pr: Option<NodeId>) -> Result<u8, Error> {
+    let Some(pr) = pr else { return Ok(0) };
+    let mut bits = 0u8;
     for c in tree.elements(pr)? {
-        if let Some(k) = change_kind(tree, c)? {
-            return Ok(Some(k));
+        if let Some(i) = change_kind(tree, c)?.and_then(slot) {
+            bits |= 1 << i;
         }
     }
-    Ok(None)
+    Ok(bits)
+}
+
+const KINDS: [RevisionKind; 4] = [
+    RevisionKind::Insertion,
+    RevisionKind::Deletion,
+    RevisionKind::MoveFrom,
+    RevisionKind::MoveTo,
+];
+
+/// The kinds a mark's bits stand for.
+fn kinds(bits: u8) -> impl Iterator<Item = RevisionKind> {
+    (0..4)
+        .filter(move |i| bits & (1 << i) != 0)
+        .map(|i| KINDS[i])
 }
 
 /// More grid positions per cell than this is not a table a person made.
@@ -959,7 +975,7 @@ fn start(
             }
             // A row inserted or deleted takes its content with it.
             let mark = mark_of(tree, pr)?;
-            if let Some(k) = mark {
+            for k in kinds(mark) {
                 st.open_revision(k);
             }
             Leave::Row(mark)
@@ -975,7 +991,7 @@ fn start(
                 _ => 1,
             };
             let mark = mark_of(tree, pr)?;
-            if let Some(k) = mark {
+            for k in kinds(mark) {
                 st.open_revision(k);
             }
             st.push(What::CellStart { tabs });

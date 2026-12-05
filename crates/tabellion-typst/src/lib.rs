@@ -23,7 +23,7 @@
 use std::path::{Path, PathBuf};
 
 use comemo::Track;
-use nebu_docx::content::{Content, TableStyleDef};
+use nebu_docx::content::{Content, ContentLimits, TableStyleDef};
 use typst_library::World;
 use typst_library::diag::{Severity, SourceDiagnostic};
 use typst_library::engine::{Engine, Route, Sink, Traced};
@@ -35,6 +35,7 @@ use typst_utils::Protected;
 
 mod map;
 mod math;
+pub mod memory;
 mod style;
 mod table;
 mod world;
@@ -43,12 +44,54 @@ pub use world::{PACKAGE_MANIFEST, PACKAGE_SOURCE, package_spec};
 
 use world::DocWorld;
 
+/// What one evaluation may read and make.
+///
+/// Typst source is a program, evaluated in the caller's process. These
+/// bound what it can read and what the mapping builds from it; Typst's
+/// own limits on loop iterations and call depth apply as well. Time and
+/// memory are not bounded here (see DESIGN.md, "What bounds an
+/// evaluation"): the command line's `--timeout` and `--max-memory` run the
+/// evaluation in a child process for that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits {
+    /// The size of one file the source reads: an imported or included
+    /// source, an image, a data file. 64 MiB.
+    pub max_file_bytes: u64,
+    /// How many files one evaluation reads. 1,000.
+    pub max_files: usize,
+    /// The content the mapping makes, counted while it maps: blocks,
+    /// inlines, list items, rows and cells against `max_items`, the bytes
+    /// of text against `max_bytes`, and nesting against `max_depth`, the
+    /// same limits the writer holds content to.
+    pub content: ContentLimits,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            max_file_bytes: 64 << 20,
+            max_files: 1_000,
+            content: ContentLimits::default(),
+        }
+    }
+}
+
 /// Typst source to read: its text, and where the files it names are.
+///
+/// Files are read only under the root, and only through one function that
+/// opens them relative to a handle on the root directory: a path with `..`
+/// past the root, or a symbolic link that leads out of it, is refused. An
+/// absolute path in the source, as Typst defines it, starts at the root.
+/// Packages other than the built-in `@local/tabellion` are read only from
+/// a directory the caller names with [`Input::with_packages`]; nothing is
+/// downloaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     text: String,
     name: Option<String>,
     root: Option<PathBuf>,
+    packages: Option<PathBuf>,
+    limits: Limits,
 }
 
 impl Input {
@@ -59,26 +102,41 @@ impl Input {
             text: text.into(),
             name: None,
             root: None,
+            packages: None,
+            limits: Limits::default(),
         }
     }
 
     /// Source given as text whose files are found under `root`.
     pub fn text_in(text: impl Into<String>, root: impl Into<PathBuf>) -> Input {
         Input {
-            text: text.into(),
-            name: None,
             root: Some(root.into()),
+            ..Input::text(text)
         }
     }
 
     /// A file. The files it names are found next to it, and under its
-    /// directory only.
+    /// directory only. The file itself is held to
+    /// [`Limits::max_file_bytes`] of the default limits.
     pub fn file(path: impl AsRef<Path>) -> Result<Input, Error> {
         let path = path.as_ref();
-        let text = std::fs::read_to_string(path).map_err(|e| Error::Io {
+        let io = |message: String| Error::Io {
             path: path.to_path_buf(),
-            message: e.to_string(),
-        })?;
+            message,
+        };
+        let max = Limits::default().max_file_bytes;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|f| {
+                std::io::Read::read_to_end(&mut std::io::Read::take(f, max + 1), &mut bytes)
+            })
+            .map_err(|e| io(e.to_string()))?;
+        if bytes.len() as u64 > max {
+            return Err(io(format!(
+                "it is larger than {max} bytes, the limit for one file (Limits::max_file_bytes)"
+            )));
+        }
+        let text = String::from_utf8(bytes).map_err(|_| io("it is not UTF-8".into()))?;
         let root = match path.parent() {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
             _ => PathBuf::from("."),
@@ -88,10 +146,27 @@ impl Input {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "main.typ".into());
         Ok(Input {
-            text,
             name: Some(name),
             root: Some(root),
+            ..Input::text(text)
         })
+    }
+
+    /// Reads packages from `dir`, laid out as Typst lays out its local
+    /// and cached packages: `dir/<namespace>/<name>/<version>/`. Without
+    /// it, which is the default, an import of any package other than
+    /// `@local/tabellion` is an error. Packages are never downloaded; to
+    /// use one from Typst's registry, point this at the directory where
+    /// Typst keeps its downloads, such as `~/.cache/typst/packages`.
+    pub fn with_packages(mut self, dir: impl Into<PathBuf>) -> Input {
+        self.packages = Some(dir.into());
+        self
+    }
+
+    /// Other limits than [`Limits::default`].
+    pub fn with_limits(mut self, limits: Limits) -> Input {
+        self.limits = limits;
+        self
     }
 }
 
@@ -148,6 +223,14 @@ pub enum Error {
     /// A table style that cannot be read.
     #[error("{0}")]
     Style(String),
+    /// The source reaches one of the [`Limits`].
+    #[error("{place}: {message}")]
+    Limit {
+        /// Where.
+        place: Place,
+        /// Which limit, and its name.
+        message: String,
+    },
 }
 
 /// Something the mapping left to Word or approximated.
@@ -292,7 +375,9 @@ fn with_engine<T>(
     let world = DocWorld::new(
         input.text.clone(),
         input.name.as_deref(),
-        input.root.clone(),
+        input.root.as_deref(),
+        input.packages.as_deref(),
+        input.limits.clone(),
     );
     let result = run(&world, f);
     // Typst memoises across calls; keep a long R session from growing.

@@ -696,17 +696,61 @@ hyperlink or a field inside it, the math elements of an equation in
 inserted. A block that `Place::Replace` replaces stays where it was as a
 tracked deletion: its runs in `w:del` with their text as `w:delText`,
 its equations' elements in `w:del`, its paragraph marks and rows marked
-deleted; the new blocks follow it. `revise::settle` accepts or rejects
-these with the text: a row inserted and rejected, or deleted and
-accepted, goes, and a table without rows with it; such a paragraph mark
-joins its paragraph to the next one, as in Word, and a paragraph left
-empty goes; a hyperlink, field or equation left empty goes too. Tests
-insert every kind of block tracked and replace a paragraph, a
+deleted; the new blocks follow it.
+
+A tracked replacement of content that is itself another author's
+pending insertion is written as Word writes it: the deletion stands
+inside the insertion (`w:ins` by the first author holding `w:del` by
+the second, holding the runs), and the paragraph mark carries both
+records, the first author's `w:ins` and the second's `w:del`. Rows
+carry both in `w:trPr` the same way. Settled, this gives what Word
+gives: accepting all removes the text, since it was inserted and then
+deleted; rejecting all removes it too, since its insertion is
+rejected; the other author's inserted text goes outright when its
+inserter's change is rejected, whatever the second author's deletion
+says; accepting only the second author's deletion removes the first
+author's insertion with it; rejecting only that deletion leaves the
+first author's insertion as it was.
+
+`revise::settle` accepts or rejects these with the text, every record
+of a mark together: a paragraph mark, a row and a cell (`w:cellIns`,
+`w:cellDel`) go if an insertion on them is rejected or a deletion on
+them is accepted, and every record they carry goes with them;
+otherwise the records settled go and the mark stays with the rest.
+With an author, only that author's records count, under the same rule.
+The order of the records does not matter. A row that goes takes its
+table along when it was the last; a cell that goes takes its row along
+when it was the last. A paragraph mark that goes joins its paragraph to
+the next one, as in Word: to the first paragraph of the next table's
+first cell when a table follows, which is where Word puts the text. The
+last paragraph of a container goes when nothing is left in it and the
+container has another. A hyperlink, field, equation, insertion or
+deletion left empty goes too. The views read every record of a mark:
+a mark one author inserted and another deleted is two revisions, and
+the text with revisions accepted, or rejected, leaves it out either
+way.
+
+Tests insert every kind of block tracked and replace a paragraph, a
 placeholder and a table, and check that the result is valid, that the
 views read it back with the author and date, that the text with the
 revisions rejected is the document as it was, and that settling either
 way leaves a valid document without revisions and with the text the
-revisions promised (`crates/nebu-docx/tests/track.rs`).
+revisions promised (`crates/nebu-docx/tests/track.rs`). Three documents
+with changes by two authors (`corpus/settle`: a replaced insertion,
+paragraph marks before tables and in cells, rows inserted and deleted
+by both) carry Word's readings of the document as opened and after
+accepting and rejecting all changes and each author's
+(`tools/word/settle.sh`); `tests/settle_word.rs` settles the same ways
+and compares the paragraphs and the revisions left with Word's. A
+property test (`tests/settle_props.rs`) starts from random documents
+with one author's insertions, deletions, moved text, paragraph marks
+and rows, makes a random sequence of tracked edits by a second author,
+and checks that accepting all leaves no revision and the text that the
+same edits give untracked on the original with its revisions accepted,
+that rejecting all leaves no revision and the original's text with its
+revisions rejected, that settling one author's revisions leaves only
+the other's and settling those next gives what settling all gives, and
+that every result is valid against the schemas.
 
 The writer updates the `SEQ` and `REF` fields above; the other fields
 Word updates come with the fields update (see "Fields").
@@ -972,6 +1016,7 @@ that `replacing()` replaces stays as a tracked deletion.
 | --- | --- |
 | `open_docx(path)` | Open a template or document. |
 | `save_docx(doc, path)` | Write it. Untouched parts stay byte-identical. |
+| `close_docx(doc)` | Free the document now; the handle then refuses every call. |
 | `end()`, `before(...)`, `after(...)`, `replacing(...)` | A place and a position for `at`. |
 | `add_table(doc, data, style, at, caption, label, digits, na, decimal_mark, big_mark, align, widths, header, first_column, author, date)` | A data frame as a Word table. |
 | `add_typst(doc, source, at, author, date, dir)` | Typst source, often built with `sprintf` or `paste`, or a `typst_file()`, as Word content. |
@@ -1001,15 +1046,39 @@ updates.
 Each column of a data frame becomes text by its type: numbers with
 `digits` decimals, or the decimals the column needs, the same for every
 row, as `format()` gives them, with `decimal_mark` and `big_mark`;
-integers as they are; logical values as `TRUE` and `FALSE`; dates as
-`2026-06-30` and date-times as `2026-06-30 09:15`; factors as their
-labels; text as it is; list columns element by element, each one value or
+integers as they are, aligned right, since they have no decimal mark;
+logical values as `TRUE` and `FALSE`; dates as `2026-06-30`; date-times as `2026-06-30 09:15` in the column's time zone,
+with seconds when one of them has any and the zone's abbreviation when
+the column names a zone (`POSIXlt` columns as `POSIXct`); durations
+(`difftime`) as numbers with their unit; `hms` clock times as
+`01:02:03`; other classed numbers through their own `format()`; factors
+as their labels; text as it is, converted to UTF-8 from a marked
+encoding, while bytes that are not UTF-8 are an error that names the
+column and the row; list columns element by element, each one value or
 `NULL`; missing values as `na`. Numbers align right, or on the decimal
-mark when the style definition says `numbers = "decimal"`, for which the
-writer gives each such cell a decimal tab stop at one place per column;
-logical values are centred and the rest aligned left. Nested data frames,
+mark when the style definition says `numbers = "decimal"`; logical
+values are centred and the rest aligned left. Nested data frames,
 matrices and list elements with several values are errors that name the
-column and the row. `docx_tables()` reads tables back with the first row as
+column and the row.
+
+Word aligns a decimal tab on the decimal symbol of the reader's Windows
+region settings, not on the mark the document uses. Measured in a Word
+whose decimal symbol is ",", numbers written with "." stood on their
+thousands comma (`tools/word/decimal.sh`, which reads the positions of
+the characters from the XPS file Word exports, and `corpus/r/decimal.*`).
+Right-aligned columns put their marks within 0.1 pt of one another in
+both a "." and a "," table there. So the
+writer aligns a column on the decimal mark by aligning it right when all
+its numbers have as many digits after the mark, which puts the marks
+under one another in every Word, and gives the cells a decimal tab stop
+only when the digits differ, as in a list column whose cells are
+formatted one by one. The mark is read from the column (the later of `.`
+and `,` in a number with both; the other one where a number has one of
+them twice). The stop stands where the widest fraction ends at the cell's
+padding, or further right when the widest whole part would not fit
+before it. Such a column lines up only in a Word whose decimal symbol is
+the column's mark. A number wider than its column wraps in Word;
+`widths` gives such a column more room. `docx_tables()` reads tables back with the first row as
 names and each column in the type its text reads as.
 
 Everything crosses to the engine in the content model's JSON form, except
@@ -1018,8 +1087,11 @@ costs no JSON. Each entry point returns `list(ok = value)` or
 `list(error = kind, message = text)`, and the R side raises the second as a
 condition of class `tabellion_error_<kind>` and `tabellion_error`, with the
 engine's message: `invalid`, `io`, `not_docx`, `typst`, `typst_unsupported`,
-`style`, `foreign_revision`, `limit`, `xml`, `unsupported`, `package` and
-`internal`. A panic is caught at the same seam and becomes `internal`, so no
+`style`, `foreign_revision`, `limit`, `xml`, `unsupported`, `package`,
+`closed` and `internal`. A handle lives only in the session that opened
+it: after `close_docx()`, or restored from a saved workspace or from
+`saveRDS()`, it holds no document, and every call with it is an error of
+class `tabellion_error_closed`. A panic is caught at the same seam and becomes `internal`, so no
 failure ends the R session; a test calls an entry point that panics on
 purpose. Typst's warnings and cells `set_cells` could not change are R
 warnings of class `tabellion_warning`.
@@ -1134,11 +1206,83 @@ and its stroke on each side, and the table's lines, whether they came
 from `x` and `y`, a fill or stroke function, a cell's own fields, or
 `table.hline` and `table.vline`. The mapping reads that grid.
 
-The source reads files only under a root: the directory of a file, or
-one the caller gives for source given as text; text alone reads none.
 The `tabellion` Typst package is built in as `@local/tabellion:0.1.0`; the
 same files (`crates/tabellion-typst/typst/tabellion`) can be copied into a
 local package directory so that Typst itself compiles the source.
+
+### What an evaluation can read
+
+The source reads files only under a root: the directory of a file, or
+one the caller gives for source given as text; text alone reads none.
+Every read, of an imported or included source, a picture or a data file
+(`read`, `json`, `csv` and the others), goes through one function in
+`world.rs`. It opens the file relative to a handle on the root directory
+with the crate `cap-std`, whose opens cannot leave the directory: the
+operating system walks the path from the handle, and a `..` past the top,
+an absolute path, or a symbolic link anywhere on the way that leads out of
+the root is refused there, not by a check made before the open. A
+symbolic link that stays inside the root is followed if its target is
+relative; one with an absolute target is refused even when it points
+inside, since the handle does not know where the root is. Typst itself
+refuses a path whose `..` would climb above the root, and reads an
+absolute path in the source (`"/data.csv"`) from the root. The world
+reads no fonts.
+
+A package other than the built-in one is read only when the caller names
+a package directory (`Input::with_packages`), laid out as Typst lays out
+its local and downloaded packages, `<namespace>/<name>/<version>/`, and
+then under that directory only, by the same function. The default is
+none: an import of `@preview/…` is an error that says so. Nothing is ever
+downloaded; a caller who wants a package from Typst's registry points the
+option at the directory where the Typst command line keeps its downloads.
+The R functions and the command line give no package directory.
+
+Each file is read at most once per evaluation and counts against two
+limits, both in `tabellion_typst::Limits`: a file may hold at most 64 MiB
+(`max_file_bytes`), and one evaluation reads at most 1,000 files
+(`max_files`). Over either, the read fails with an error that names the
+file and the limit, at the place in the source that asked for it.
+
+### What bounds an evaluation
+
+Typst source is a program. Tabellion evaluates it inside the caller's
+process, the R session or the command line, and Typst offers no way to
+stop an evaluation from outside. What is bounded, and what is not:
+
+- What the source can read, as above.
+- Typst's own limits stay: a `while` loop runs at most 10,000
+  iterations, which Typst reports as a likely infinite loop, calls nest
+  at most 80 deep and show rules 64 deep. A `for` loop over a range has
+  no such limit.
+- The mapping counts what it builds while it maps, against the engine's
+  limits for content (`ContentLimits`): blocks, inlines, list items, rows
+  and cells against 4 million, bytes of text against 256 MiB. It stops
+  with `Error::Limit` at the place in the source where the limit is
+  reached, instead of building everything and leaving the refusal to the
+  writer. A table's cells are counted from Typst's resolved grid before
+  any cell is mapped.
+- Time and memory are not bounded in-process. A source can loop within
+  Typst's limits for a long time, or build a value of many gigabytes
+  before the mapping sees it: a table of a million cells takes Typst
+  about 18 seconds to resolve in a debug build.
+
+For those, the evaluation runs in a child process of its own that is
+stopped at the limit. The command line's `insert --typst` takes
+`--timeout SECONDS` and `--max-memory MB`; with either, it runs itself as
+the child (the hidden command `eval-typst`), which writes the content as
+JSON to its standard output, and the parent writes the document. The
+parent stops the child when it runs past the timeout and exits with
+status 4; the child's global allocator (`tabellion_typst::memory`)
+counts the heap it holds, an allocation past the limit fails and ends the
+child, and the parent exits with status 5. Both messages name the file
+and the option. In R, `add_typst(timeout =, max_memory =)` runs the
+conversion in a fresh `Rscript` that loads the installed package's own
+shared library, started with base R's `system2()` and its `timeout`; the
+memory limit is held by the same allocator in the child, and both limits
+are errors of class `tabellion_error_limit`. It needs the package
+installed, not loaded from its sources, and costs the start of an R
+process. Without these options nothing changes: the evaluation runs in
+the caller's process as before.
 
 ### What maps to native Word structures
 
@@ -1217,6 +1361,17 @@ resolves in this order:
 
 A name that resolves to nothing is `Error::Invalid`, which lists the table
 styles the document has; it never falls back to another style silently.
+
+Names compare as Word compares them: without regard to letter case and
+without the spaces around them; spaces inside a name count. Asked
+through its object model, Word finds "Compact Data" by "compact data"
+and by " Compact Data ", refuses to add either of those beside it as a
+style of its own, and adds "Compact  Data", with two spaces, as another
+style. So a definition named " compact data " uses a style "Compact Data"
+the document has, or that the same content defines, and a definition is
+written with the spaces around its name taken off. Built-in styles,
+which `styles.xml` stores in lower case ("table grid"), resolve the same
+way.
 
 A definition (`TableStyleDef`) holds the font and size of the table's
 text, the outer and inner borders, the cell padding, the look of the header

@@ -14,12 +14,21 @@
 #'   decimals the column needs, the same for every row, as [format()] gives
 #'   them. `decimal_mark` and `big_mark` set the marks. They align right,
 #'   or on the decimal mark when the style definition says
-#'   `numbers = "decimal"`;
-#' - integers: as they are, aligned as numbers;
+#'   `numbers = "decimal"`. Since Word aligns a decimal tab on the decimal
+#'   symbol of the reader's region settings, a column whose numbers all
+#'   have as many decimals is aligned right, which lines up the marks in
+#'   every Word; only a column whose decimals differ gets the tab;
+#' - integers: as they are, aligned right;
+#' - durations (`difftime`): numbers with their unit; `hms` times as
+#'   `01:02:03`; other classed numbers through their `format()` method;
 #' - logical values: `TRUE` and `FALSE`, centred;
-#' - dates: `2026-06-30`; date-times: `2026-06-30 09:15`, in their time
-#'   zone; aligned left;
-#' - factors: their labels; character columns: as they are; aligned left;
+#' - dates: `2026-06-30`; date-times (`POSIXct` and `POSIXlt`):
+#'   `2026-06-30 09:15`, with seconds when any has them, in the column's
+#'   time zone and with its abbreviation when the column names one;
+#'   aligned left;
+#' - factors: their labels; character columns: as they are, converted to
+#'   UTF-8; text that is not valid UTF-8 is an error that names the column
+#'   and the row; aligned left;
 #' - list columns: each element is one value of the types above, or
 #'   `NULL` for an empty cell; anything longer is an error that names the
 #'   column and the row;
@@ -70,6 +79,10 @@ add_table <- function(doc, data, style = NULL, at = end(), caption = NULL, label
   names <- names(data)
   if (is.null(names)) names <- rep("", ncol(data))
   names[is.na(names)] <- ""
+  names <- enc2utf8(names)
+  bad <- which(Encoding(names) == "bytes" | !validUTF8(names))
+  check(length(bad) == 0L,
+        sprintf("the name of column %d is not UTF-8 text; convert it with iconv() first", bad[1]))
   def <- NULL
   numbers <- "right"
   if (inherits(style, "tabellion_table_style")) {
@@ -123,66 +136,70 @@ column_digits <- function(digits, name, i, call = sys.call(-1)) {
   abort("invalid", "digits is one number or numbers by column name", call = call)
 }
 
-# One column as text, with the kind of alignment its type takes.
+# One column as text, with the kind of alignment its type takes. Classes
+# are tried before storage types: a POSIXlt vector is a list, and a
+# difftime or an hms vector is a double.
 column_text <- function(x, name, digits, na, decimal_mark, big_mark, call = sys.call(-1)) {
   if (is.data.frame(x) || is.matrix(x)) {
     abort("invalid", sprintf("the column %s holds a %s, which has no cell form", name,
                              if (is.data.frame(x)) "data frame" else "matrix"), call = call)
   }
-  if (is.list(x)) {
-    text <- character(length(x))
-    kinds <- character(length(x))
-    for (j in seq_along(x)) {
-      v <- x[[j]]
-      if (is.null(v) || length(v) == 0L) {
-        text[j] <- na
-        next
-      }
-      if (!is.atomic(v) || length(v) != 1L) {
-        abort("invalid", sprintf(
-          "row %d of the column %s holds %d values; a cell holds one", j, name, length(v)
-        ), call = call)
-      }
-      one <- column_text(v, name, digits, na, decimal_mark, big_mark, call)
-      text[j] <- one$text
-      kinds[j] <- one$kind
-    }
-    kinds <- unique(kinds[nzchar(kinds)])
-    kind <- if (length(kinds) == 1L) kinds else "left"
-    return(list(text = text, kind = kind))
-  }
+  if (inherits(x, "AsIs")) class(x) <- setdiff(class(x), "AsIs")
+  if (inherits(x, "POSIXlt")) x <- as.POSIXct(x)
+  if (is.list(x) && !is.object(x)) return(list_column(x, name, digits, na, decimal_mark,
+                                                      big_mark, call))
   missing <- is.na(x)
+  number <- function(v) {
+    finite <- is.finite(v)
+    text <- character(length(v))
+    if (any(finite)) {
+      text[finite] <- if (is.null(digits)) {
+        format(v[finite], trim = TRUE, scientific = FALSE, decimal.mark = decimal_mark,
+               big.mark = big_mark)
+      } else {
+        formatC(v[finite], format = "f", digits = digits, decimal.mark = decimal_mark,
+                big.mark = big_mark)
+      }
+    }
+    text[is.infinite(v)] <- ifelse(v[is.infinite(v)] > 0, "\u221e", "\u2212\u221e")
+    text
+  }
   if (is.factor(x)) {
-    text <- as.character(x)
+    text <- utf8_text(as.character(x), name, call)
     kind <- "left"
   } else if (inherits(x, "Date")) {
     text <- format(x, "%Y-%m-%d")
     kind <- "left"
-  } else if (inherits(x, "POSIXt")) {
-    text <- format(x, "%Y-%m-%d %H:%M")
+  } else if (inherits(x, "POSIXct")) {
+    text <- date_time_text(x)
     kind <- "left"
+  } else if (inherits(x, "hms")) {
+    text <- clock_text(as.numeric(unclass(x)))
+    kind <- "right"
+  } else if (inherits(x, "difftime")) {
+    text <- paste(number(as.numeric(x)), units(x))
+    kind <- "number"
+  } else if (is.object(x) && is.numeric(unclass(x))) {
+    # A classed number, such as integer64: its own format method.
+    text <- format(x, trim = TRUE, scientific = FALSE)
+    if (length(text) != length(x)) {
+      abort("invalid", sprintf("the column %s is of class %s, whose format() gives %d values for %d",
+                               name, class(x)[1], length(text), length(x)), call = call)
+    }
+    kind <- "number"
   } else if (is.logical(x)) {
     text <- ifelse(x, "TRUE", "FALSE")
     kind <- "center"
   } else if (is.integer(x)) {
-    text <- formatC(x, format = "d", big.mark = big_mark)
-    kind <- "number"
+    text <- formatC(x, format = "d", big.mark = big_mark, decimal.mark = decimal_mark)
+    # Whole numbers have no decimal mark: aligned right, they line up in
+    # every Word, and a thousands mark is not taken for a decimal one.
+    kind <- "right"
   } else if (is.double(x)) {
-    finite <- is.finite(x)
-    text <- character(length(x))
-    if (any(finite)) {
-      text[finite] <- if (is.null(digits)) {
-        format(x[finite], trim = TRUE, scientific = FALSE, decimal.mark = decimal_mark,
-               big.mark = big_mark)
-      } else {
-        formatC(x[finite], format = "f", digits = digits, decimal.mark = decimal_mark,
-                big.mark = big_mark)
-      }
-    }
-    text[is.infinite(x)] <- ifelse(x[is.infinite(x)] > 0, "\u221e", "\u2212\u221e")
+    text <- number(x)
     kind <- "number"
   } else if (is.character(x)) {
-    text <- x
+    text <- utf8_text(x, name, call)
     kind <- "left"
   } else {
     abort("invalid", sprintf("the column %s is of class %s, which has no cell form", name,
@@ -192,6 +209,70 @@ column_text <- function(x, name, digits, na, decimal_mark, big_mark, call = sys.
   list(text = unname(as.character(text)), kind = kind)
 }
 
+# A list column: each cell one value or none.
+list_column <- function(x, name, digits, na, decimal_mark, big_mark, call) {
+  text <- character(length(x))
+  kinds <- character(length(x))
+  for (j in seq_along(x)) {
+    v <- x[[j]]
+    if (inherits(v, "POSIXlt")) v <- as.POSIXct(v)
+    if (is.null(v) || length(v) == 0L) {
+      text[j] <- na
+      next
+    }
+    if (!is.atomic(v) || length(v) != 1L) {
+      abort("invalid", sprintf(
+        "row %d of the column %s holds %d values; a cell holds one", j, name, length(v)
+      ), call = call)
+    }
+    one <- column_text(v, name, digits, na, decimal_mark, big_mark, call)
+    text[j] <- one$text
+    kinds[j] <- one$kind
+  }
+  kinds <- unique(kinds[nzchar(kinds)])
+  # Whole and other numbers together align as numbers.
+  if (length(kinds) > 1L && all(kinds %in% c("number", "right"))) kinds <- "number"
+  list(text = text, kind = if (length(kinds) == 1L) kinds else "left")
+}
+
+# Date-times in the column's own time zone, with seconds when any has
+# them and the zone's abbreviation when the column names a zone.
+date_time_text <- function(x) {
+  zone <- attr(x, "tzone")
+  zone <- if (is.null(zone)) "" else zone[[1]]
+  seconds <- as.numeric(unclass(x)) %% 60
+  form <- if (any(seconds[!is.na(seconds)] != 0)) "%Y-%m-%d %H:%M:%S" else "%Y-%m-%d %H:%M"
+  if (nzchar(zone)) form <- paste(form, "%Z")
+  format(x, form, tz = zone, usetz = FALSE)
+}
+
+# Seconds as a clock time, h:mm:ss, negative with a minus sign.
+clock_text <- function(secs) {
+  sign <- ifelse(!is.na(secs) & secs < 0, "\u2212", "")
+  a <- abs(secs)
+  whole <- floor(a)
+  frac <- a - whole
+  text <- sprintf("%s%02d:%02d:%02d", sign, whole %/% 3600, (whole %% 3600) %/% 60, whole %% 60)
+  has_frac <- !is.na(frac) & frac > 0
+  text[has_frac] <- paste0(text[has_frac], sub("^0", "", sprintf("%.6f", frac[has_frac])))
+  text[has_frac] <- sub("0+$", "", text[has_frac])
+  text
+}
+
+# Text as UTF-8: marked encodings are converted; bytes that are not
+# UTF-8 are an error that names the column and the row.
+utf8_text <- function(x, name, call = sys.call(-1)) {
+  x <- enc2utf8(x)
+  bad <- which(!is.na(x) & (Encoding(x) == "bytes" | !validUTF8(x)))
+  if (length(bad) > 0L) {
+    abort("invalid", sprintf(
+      "row %d of the column %s is not UTF-8 text; convert it with iconv() first",
+      bad[1], name
+    ), call = call)
+  }
+  x
+}
+
 #' Define a table style in R
 #'
 #' A definition that [add_table()] writes into the document as a real Word
@@ -199,7 +280,10 @@ column_text <- function(x, name, digits, na, decimal_mark, big_mark, call = sys.
 #' definition gives the same style whether it comes from R, from Typst
 #' through [typst_table_style()] or from the content model's JSON form. A
 #' document that already has a style of this name keeps its own, which is
-#' used and not changed.
+#' used and not changed. Names compare as Word compares them: without
+#' regard to letter case and without the spaces around them, so
+#' `"compact data "` is the style `"Compact Data"`; spaces inside a name
+#' count.
 #'
 #' Colours are six hexadecimal digits, with or without `#`.
 #'
@@ -317,6 +401,11 @@ print.tabellion_table_style <- function(x, ...) {
 #'   header: (fill: rgb("#7f6000"), color: white, bold: true),
 #'   band-fill: rgb("#fff2cc"), numbers: "decimal")
 #' ```
+#'
+#' The source is evaluated in the R session, under the same bounds as in
+#' [add_typst()] (see "What bounds an evaluation" there): it reads files
+#' only under the file's directory and imports no package but the built-in
+#' one. Time and memory are not bounded here.
 #'
 #' @param source A `.typ` file, or Typst source as text.
 #' @param name The name the dictionary is bound to.

@@ -59,7 +59,10 @@ test_that("one style definition gives the same style from R and from Typst", {
   expect_identical(a$styles, b$styles)
   expect_match(a$styles, "w:styleId=\"CompactData\"")
   expect_match(a$body, "w:tblStyle w:val=\"CompactData\"")
-  expect_match(a$body, "w:tab w:val=\"decimal\"")
+  # Columns with as many decimals in every row align right, which lines
+  # the marks up in every Word whatever its decimal symbol.
+  expect_match(a$body, "w:jc w:val=\"right\"")
+  expect_no_match(a$body, "w:tab w:val=\"decimal\"")
 })
 
 test_that("a style the template has is used by the name Word shows", {
@@ -94,4 +97,44 @@ test_that("cells change one by one, tracked", {
   expect_equal(docx_tables(doc)[[1]]$Pairs[1], 41.5)
   reject_revisions(doc)
   expect_equal(docx_tables(doc)[[1]]$Pairs[2], 33)
+})
+
+test_that("one style gives byte-equal style XML from R, Typst and JSON with merged headers", {
+  r_style <- table_style("Compact Data", size = 9,
+    header = list(fill = "7F6000", color = "FFFFFF", bold = TRUE),
+    band_fill = "FFF2CC", top = rule(1.5, "7F6000"), bottom = rule(1.5, "7F6000"),
+    numbers = "decimal")
+  styles_xml <- function(fill) {
+    doc <- open_docx(template())
+    fill(doc)
+    part_xml(saved(doc), "word/styles.xml")
+  }
+  from_r <- styles_xml(function(doc) add_table(doc, counts(), style = r_style))
+  # Typst: a header cell over two columns, and banded rows below it.
+  from_typst <- styles_xml(function(doc) add_typst(doc, c(
+    "#import \"styles.typ\": compact",
+    "#import \"@local/tabellion:0.1.0\": styled-table",
+    "#styled-table(compact, columns: 3,",
+    "  table.header(table.cell(colspan: 2)[Place], [Pairs]),",
+    "  [North], [wet], [41.5], [East], [dry], [33.0], [South], [wet], [52.5])"
+  ), dir = dirname(styles_typ())))
+  # JSON: the same definition and the same table in the content model.
+  cell <- function(text, span = 1L) list(
+    content = list(list(type = "paragraph", content = list(list(type = "text", text = text)))),
+    column_span = span)
+  content <- list(
+    blocks = list(list(type = "table", style = "Compact Data", header_rows = 1L, rows = list(
+      list(cells = list(cell("Place", 2L), cell("Pairs"))),
+      list(cells = list(cell("North"), cell("wet"), cell("41.5"))),
+      list(cells = list(cell("East"), cell("dry"), cell("33.0")))))),
+    table_styles = list(unclass(r_style)))
+  from_json <- styles_xml(function(doc) {
+    at <- tabellion:::as_place(end())
+    tabellion:::engine("doc_insert", doc$handle, tabellion:::to_json(content), at$position,
+                       at$locator, NULL, NULL, NULL)
+  })
+  expect_identical(from_typst, from_r)
+  expect_identical(from_json, from_r)
+  expect_match(from_r, "w:type=\"firstRow\"")
+  expect_match(from_r, "w:type=\"band1Horz\"")
 })

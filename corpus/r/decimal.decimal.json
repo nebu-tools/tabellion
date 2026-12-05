@@ -1,0 +1,713 @@
+{
+ "file": "decimal.docx",
+ "opened": true,
+ "error": null,
+ "word_version": "16.0 build 16.0.20326",
+ "decimal_separator": ",",
+ "tables": [
+  [
+   {
+    "row": 1,
+    "column": 1,
+    "text": "Signs",
+    "alignment": 2,
+    "marks": [],
+    "last": 113.86
+   },
+   {
+    "row": 1,
+    "column": 2,
+    "text": "Thousands",
+    "alignment": 2,
+    "marks": [],
+    "last": 181.84
+   },
+   {
+    "row": 1,
+    "column": 3,
+    "text": "Long",
+    "alignment": 2,
+    "marks": [],
+    "last": 249.26
+   },
+   {
+    "row": 1,
+    "column": 4,
+    "text": "Whole",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.12
+   },
+   {
+    "row": 1,
+    "column": 5,
+    "text": "Mixed",
+    "alignment": 2,
+    "marks": [],
+    "last": 385.01
+   },
+   {
+    "row": 2,
+    "column": 1,
+    "text": "-1.500",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ".",
+      "x": 102.53
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 2,
+    "column": 2,
+    "text": "1,234,567.500",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ",",
+      "x": 141.34
+     },
+     {
+      "at": 5,
+      "char": ",",
+      "x": 156.01
+     },
+     {
+      "at": 9,
+      "char": ".",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 2,
+    "column": 3,
+    "text": "123,456,789,012,345.50",
+    "alignment": 2
+   },
+   {
+    "row": 2,
+    "column": 4,
+    "text": "12",
+    "alignment": 2,
+    "marks": [],
+    "last": 199.03
+   },
+   {
+    "row": 2,
+    "column": 5,
+    "text": "1.5",
+    "alignment": 0,
+    "marks": [
+     {
+      "at": 1,
+      "char": ".",
+      "x": 367.28
+     }
+    ],
+    "last": 369.35
+   },
+   {
+    "row": 3,
+    "column": 1,
+    "text": "22.250",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ".",
+      "x": 102.62
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 3,
+    "column": 2,
+    "text": "-2.250",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ".",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 3,
+    "column": 3,
+    "text": "1.25",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ".",
+      "x": 242.78
+     }
+    ],
+    "last": 249.08
+   },
+   {
+    "row": 3,
+    "column": 4,
+    "text": "-3",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.03
+   },
+   {
+    "row": 3,
+    "column": 5,
+    "text": "22.25",
+    "alignment": 0,
+    "marks": [
+     {
+      "at": 2,
+      "char": ".",
+      "x": 363.14
+     }
+    ],
+    "last": 369.35
+   },
+   {
+    "row": 4,
+    "column": 1,
+    "text": "-1,500.125",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ",",
+      "x": 87.95
+     },
+     {
+      "at": 6,
+      "char": ".",
+      "x": 102.62
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 4,
+    "column": 2,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 181.03
+   },
+   {
+    "row": 4,
+    "column": 3,
+    "text": "-98,765,432,109.12",
+    "alignment": 2
+   },
+   {
+    "row": 4,
+    "column": 4,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.12
+   },
+   {
+    "row": 4,
+    "column": 5,
+    "text": "-1,500.125",
+    "alignment": 0,
+    "marks": [
+     {
+      "at": 2,
+      "char": ",",
+      "x": 360.26
+     },
+     {
+      "at": 6,
+      "char": ".",
+      "x": 374.93
+     }
+    ],
+    "last": 385.28
+   },
+   {
+    "row": 5,
+    "column": 1,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 112.97
+   },
+   {
+    "row": 5,
+    "column": 2,
+    "text": "1,000,000.000",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ",",
+      "x": 141.34
+     },
+     {
+      "at": 5,
+      "char": ",",
+      "x": 156.01
+     },
+     {
+      "at": 9,
+      "char": ".",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 5,
+    "column": 3,
+    "text": "0.00",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ".",
+      "x": 242.78
+     }
+    ],
+    "last": 249.08
+   },
+   {
+    "row": 5,
+    "column": 4,
+    "text": "123,456",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 3,
+      "char": ",",
+      "x": 306.68
+     }
+    ],
+    "last": 317.12
+   },
+   {
+    "row": 5,
+    "column": 5,
+    "text": "–",
+    "alignment": 0,
+    "marks": [],
+    "last": 369.34
+   },
+   {
+    "row": 6,
+    "column": 1,
+    "text": "0.000",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ".",
+      "x": 102.53
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 6,
+    "column": 2,
+    "text": "0.125",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ".",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 6,
+    "column": 3,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 249.08
+   },
+   {
+    "row": 6,
+    "column": 4,
+    "text": "0",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.12
+   },
+   {
+    "row": 6,
+    "column": 5,
+    "text": "0",
+    "alignment": 0,
+    "marks": [],
+    "last": 369.34
+   }
+  ],
+  [
+   {
+    "row": 1,
+    "column": 1,
+    "text": "Signs",
+    "alignment": 2,
+    "marks": [],
+    "last": 113.86
+   },
+   {
+    "row": 1,
+    "column": 2,
+    "text": "Thousands",
+    "alignment": 2,
+    "marks": [],
+    "last": 181.84
+   },
+   {
+    "row": 1,
+    "column": 3,
+    "text": "Long",
+    "alignment": 2,
+    "marks": [],
+    "last": 249.26
+   },
+   {
+    "row": 1,
+    "column": 4,
+    "text": "Whole",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.12
+   },
+   {
+    "row": 1,
+    "column": 5,
+    "text": "Mixed",
+    "alignment": 2,
+    "marks": [],
+    "last": 385.01
+   },
+   {
+    "row": 2,
+    "column": 1,
+    "text": "-1,500",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ",",
+      "x": 102.53
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 2,
+    "column": 2,
+    "text": "1.234.567,500",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ".",
+      "x": 141.34
+     },
+     {
+      "at": 5,
+      "char": ".",
+      "x": 156.01
+     },
+     {
+      "at": 9,
+      "char": ",",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 2,
+    "column": 3,
+    "text": "123.456.789.012.345,50",
+    "alignment": 2
+   },
+   {
+    "row": 2,
+    "column": 4,
+    "text": "12",
+    "alignment": 2,
+    "marks": [],
+    "last": 198.94
+   },
+   {
+    "row": 2,
+    "column": 5,
+    "text": "1,5",
+    "alignment": 0,
+    "marks": [
+     {
+      "at": 1,
+      "char": ",",
+      "x": 373.49
+     }
+    ],
+    "last": 375.56
+   },
+   {
+    "row": 3,
+    "column": 1,
+    "text": "22,250",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ",",
+      "x": 102.62
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 3,
+    "column": 2,
+    "text": "-2,250",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ",",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 3,
+    "column": 3,
+    "text": "1,25",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ",",
+      "x": 242.87
+     }
+    ],
+    "last": 249.08
+   },
+   {
+    "row": 3,
+    "column": 4,
+    "text": "-3",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.03
+   },
+   {
+    "row": 3,
+    "column": 5,
+    "text": "22,25",
+    "alignment": 0,
+    "marks": [
+     {
+      "at": 2,
+      "char": ",",
+      "x": 373.49
+     }
+    ],
+    "last": 379.7
+   },
+   {
+    "row": 4,
+    "column": 1,
+    "text": "-1.500,125",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 2,
+      "char": ".",
+      "x": 87.95
+     },
+     {
+      "at": 6,
+      "char": ",",
+      "x": 102.62
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 4,
+    "column": 2,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 181.03
+   },
+   {
+    "row": 4,
+    "column": 3,
+    "text": "-98.765.432.109,12",
+    "alignment": 2
+   },
+   {
+    "row": 4,
+    "column": 4,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.12
+   },
+   {
+    "row": 4,
+    "column": 5,
+    "text": "-1.500,125",
+    "alignment": 0,
+    "marks": [
+     {
+      "at": 2,
+      "char": ".",
+      "x": 358.82
+     },
+     {
+      "at": 6,
+      "char": ",",
+      "x": 373.49
+     }
+    ],
+    "last": 383.84
+   },
+   {
+    "row": 5,
+    "column": 1,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 112.97
+   },
+   {
+    "row": 5,
+    "column": 2,
+    "text": "1.000.000,000",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ".",
+      "x": 141.34
+     },
+     {
+      "at": 5,
+      "char": ".",
+      "x": 156.01
+     },
+     {
+      "at": 9,
+      "char": ",",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 5,
+    "column": 3,
+    "text": "0,00",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ",",
+      "x": 242.87
+     }
+    ],
+    "last": 249.08
+   },
+   {
+    "row": 5,
+    "column": 4,
+    "text": "123.456",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 3,
+      "char": ".",
+      "x": 306.68
+     }
+    ],
+    "last": 317.12
+   },
+   {
+    "row": 5,
+    "column": 5,
+    "text": "–",
+    "alignment": 0,
+    "marks": [],
+    "last": 369.34
+   },
+   {
+    "row": 6,
+    "column": 1,
+    "text": "0,000",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ",",
+      "x": 102.53
+     }
+    ],
+    "last": 112.97
+   },
+   {
+    "row": 6,
+    "column": 2,
+    "text": "0,125",
+    "alignment": 2,
+    "marks": [
+     {
+      "at": 1,
+      "char": ",",
+      "x": 170.59
+     }
+    ],
+    "last": 181.03
+   },
+   {
+    "row": 6,
+    "column": 3,
+    "text": "–",
+    "alignment": 2,
+    "marks": [],
+    "last": 249.08
+   },
+   {
+    "row": 6,
+    "column": 4,
+    "text": "0",
+    "alignment": 2,
+    "marks": [],
+    "last": 317.12
+   },
+   {
+    "row": 6,
+    "column": 5,
+    "text": "0",
+    "alignment": 0,
+    "marks": [],
+    "last": 369.34
+   }
+  ]
+ ]
+}

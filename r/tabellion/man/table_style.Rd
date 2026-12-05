@@ -49,7 +49,10 @@ table style, which Word lists in its table design gallery. The same
 definition gives the same style whether it comes from R, from Typst
 through \code{\link[=typst_table_style]{typst_table_style()}} or from the content model's JSON form. A
 document that already has a style of this name keeps its own, which is
-used and not changed.
+used and not changed. Names compare as Word compares them: without
+regard to letter case and without the spaces around them, so
+\code{"compact data "} is the style \code{"Compact Data"}; spaces inside a name
+count.
 }
 \details{
 Colours are six hexadecimal digits, with or without \verb{#}.

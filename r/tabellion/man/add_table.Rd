@@ -79,12 +79,21 @@ Each column becomes text by its type:
 decimals the column needs, the same for every row, as \code{\link[=format]{format()}} gives
 them. \code{decimal_mark} and \code{big_mark} set the marks. They align right,
 or on the decimal mark when the style definition says
-\code{numbers = "decimal"};
-\item integers: as they are, aligned as numbers;
+\code{numbers = "decimal"}. Since Word aligns a decimal tab on the decimal
+symbol of the reader's region settings, a column whose numbers all
+have as many decimals is aligned right, which lines up the marks in
+every Word; only a column whose decimals differ gets the tab;
+\item integers: as they are, aligned right;
+\item durations (\code{difftime}): numbers with their unit; \code{hms} times as
+\code{01:02:03}; other classed numbers through their \code{format()} method;
 \item logical values: \code{TRUE} and \code{FALSE}, centred;
-\item dates: \code{2026-06-30}; date-times: \verb{2026-06-30 09:15}, in their time
-zone; aligned left;
-\item factors: their labels; character columns: as they are; aligned left;
+\item dates: \code{2026-06-30}; date-times (\code{POSIXct} and \code{POSIXlt}):
+\verb{2026-06-30 09:15}, with seconds when any has them, in the column's
+time zone and with its abbreviation when the column names one;
+aligned left;
+\item factors: their labels; character columns: as they are, converted to
+UTF-8; text that is not valid UTF-8 is an error that names the column
+and the row; aligned left;
 \item list columns: each element is one value of the types above, or
 \code{NULL} for an empty cell; anything longer is an error that names the
 column and the row;

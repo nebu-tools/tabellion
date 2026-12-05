@@ -18,7 +18,7 @@ set_cells(
 \arguments{
 \item{doc}{A document from \code{\link[=open_docx]{open_docx()}}.}
 
-\item{target}{The table's caption label, or its block id (\code{"t:…"}).}
+\item{target}{The table's caption label, or its block id (\code{"t:..."}).}
 
 \item{data}{A data frame with the table's shape. Missing values leave a
 cell as it is.}

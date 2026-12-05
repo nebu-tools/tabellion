@@ -1,0 +1,632 @@
+{
+    "file":  "marks.docx",
+    "opened":  true,
+    "error":  null,
+    "word_version":  "16.0 build 16.0.20326",
+    "as_opened":  {
+                      "paragraphs":  [
+                                         {
+                                             "text":  "Kept text before a table.\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "First table.\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "Second table.\r\u0007",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "Third table.\r\u0007",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "Cell, first.\r",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "Cell, second.\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "Last.\r",
+                                             "in_table":  false
+                                         }
+                                     ],
+                      "tables":  [
+                                     [
+                                         {
+                                             "row":  1,
+                                             "column":  1,
+                                             "text":  "First table."
+                                         }
+                                     ],
+                                     [
+                                         {
+                                             "row":  1,
+                                             "column":  1,
+                                             "text":  "Second table."
+                                         }
+                                     ],
+                                     [
+                                         {
+                                             "row":  1,
+                                             "column":  1,
+                                             "text":  "Third table."
+                                         },
+                                         {
+                                             "row":  2,
+                                             "column":  1,
+                                             "text":  "Cell, first.\rCell, second."
+                                         }
+                                     ]
+                                 ],
+                      "revisions":  [
+                                        {
+                                            "type":  1,
+                                            "author":  "A. Lark",
+                                            "text":  "\r"
+                                        },
+                                        {
+                                            "type":  2,
+                                            "author":  "A. Lark",
+                                            "text":  "Deleted before a table.\r"
+                                        },
+                                        {
+                                            "type":  2,
+                                            "author":  "P. Tanager",
+                                            "text":  "\r"
+                                        },
+                                        {
+                                            "type":  1,
+                                            "author":  "A. Lark",
+                                            "text":  "\r"
+                                        }
+                                    ]
+                  },
+    "settled":  [
+                    {
+                        "accept":  true,
+                        "author":  null,
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Kept text before a table.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "First table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Second table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Third table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, first.\r",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, second.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Last.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "First table."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Second table."
+                                                           },
+                                                           {
+                                                               "row":  3,
+                                                               "column":  1,
+                                                               "text":  "Third table."
+                                                           },
+                                                           {
+                                                               "row":  4,
+                                                               "column":  1,
+                                                               "text":  "Cell, first.\rCell, second."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  null,
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Kept text before a table.First table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Deleted before a table.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Second table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Third table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, first.Cell, second.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Last.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Kept text before a table.First table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Second table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Third table."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Cell, first.Cell, second."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  true,
+                        "author":  "A. Lark",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Kept text before a table.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "First table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Second table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Third table.\r\u0007",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, first.\r",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, second.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Last.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "First table."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Second table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Third table."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Cell, first.\rCell, second."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "\r"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  "A. Lark",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Kept text before a table.First table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Deleted before a table.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Second table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Third table.\r\u0007",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, first.Cell, second.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Last.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Kept text before a table.First table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Second table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Third table."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Cell, first.Cell, second."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "\r"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  true,
+                        "author":  "P. Tanager",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Kept text before a table.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "First table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Second table.\r\u0007",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Third table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, first.\r",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, second.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Last.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "First table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Second table."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Third table."
+                                                           },
+                                                           {
+                                                               "row":  3,
+                                                               "column":  1,
+                                                               "text":  "Cell, first.\rCell, second."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "A. Lark",
+                                                              "text":  "\r"
+                                                          },
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "A. Lark",
+                                                              "text":  "Deleted before a table.\r"
+                                                          },
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "A. Lark",
+                                                              "text":  "\r"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  "P. Tanager",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Kept text before a table.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "First table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Second table.\r\u0007",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Third table.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, first.\r",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Cell, second.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Last.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "First table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Second table."
+                                                           }
+                                                       ],
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Third table."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Cell, first.\rCell, second."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "A. Lark",
+                                                              "text":  "\r"
+                                                          },
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "A. Lark",
+                                                              "text":  "Deleted before a table.\r"
+                                                          },
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "A. Lark",
+                                                              "text":  "\r"
+                                                          }
+                                                      ]
+                                    }
+                    }
+                ]
+}

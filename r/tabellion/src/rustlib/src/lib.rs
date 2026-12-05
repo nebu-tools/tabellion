@@ -16,9 +16,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
 use extendr_api::prelude::*;
+
 use extendr_ffi::{R_ExternalPtrProtected, R_ExternalPtrTag, R_SetExternalPtrProtected};
 use nebu_docx::content::{Align, Block, Cell, Inline, Row, Table, TableStyleDef};
 use nebu_docx::{Content, Document, Locator, Place, Revisions, TextOptions, Track, WriteOptions};
+
+// Counts what the Rust code holds, so a child R process can bound a Typst
+// evaluation; without a limit it only counts.
+#[global_allocator]
+static ALLOC: tabellion_typst::memory::Counting = tabellion_typst::memory::Counting;
 
 /// A refusal: its kind, which names the R condition class, and the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +75,7 @@ impl From<tabellion_typst::Error> for Fail {
             E::Typst { .. } => "typst",
             E::Unsupported { .. } => "typst_unsupported",
             E::Style(_) => "style",
+            E::Limit { .. } => "limit",
         };
         Fail {
             kind,
@@ -112,7 +119,7 @@ fn guard(f: impl FnOnce() -> Fallible<Robj>) -> Robj {
 }
 
 /// A document shared with R, behind one handle.
-pub type DocHandle = ExternalPtr<RefCell<Document>>;
+pub type DocHandle = ExternalPtr<RefCell<Option<Document>>>;
 
 /// Marks the `prot` slot of every handle this package makes, so that a
 /// foreign external pointer is refused before its address is touched.
@@ -124,13 +131,26 @@ fn checked_handle(obj: &Robj) -> Fallible<DocHandle> {
     }
     let tag_ok = single_threaded(|| unsafe {
         Robj::from_sexp(R_ExternalPtrTag(obj.get())).as_str()
-            == Some(std::any::type_name::<RefCell<Document>>())
+            == Some(std::any::type_name::<RefCell<Option<Document>>>())
     });
     let prot_ok = single_threaded(|| unsafe {
         Robj::from_sexp(R_ExternalPtrProtected(obj.get())).as_str() == Some(HANDLE_MARKER)
     });
     if !(tag_ok && prot_ok) {
         return Err(Fail::invalid("not a document handle from this package"));
+    }
+    // A handle saved with the workspace or with saveRDS() comes back with
+    // its tag and marker but without the document, which lived only in
+    // the session that opened it.
+    // SAFETY: the address is only compared with null, not read.
+    if single_threaded(|| unsafe { obj.external_ptr_addr::<std::ffi::c_void>().is_null() }) {
+        return Err(Fail {
+            kind: "closed",
+            message: "this document handle holds no document: it was restored from a saved \
+                      workspace or file, and a document lives only in the R session that opened \
+                      it; open the .docx file again"
+                .into(),
+        });
     }
     Ok(DocHandle::try_from(obj)?)
 }
@@ -141,7 +161,13 @@ fn with_doc<T>(doc: &Robj, f: impl FnOnce(&mut Document) -> Fallible<T>) -> Fall
     let mut d = handle
         .try_borrow_mut()
         .map_err(|_| Fail::invalid("the document is in use by another call"))?;
-    f(&mut d)
+    match d.as_mut() {
+        Some(d) => f(d),
+        None => Err(Fail {
+            kind: "closed",
+            message: "the document was closed with close_docx(); open the .docx file again".into(),
+        }),
+    }
 }
 
 fn json<T: serde::Serialize>(value: &T) -> Fallible<Robj> {
@@ -248,11 +274,23 @@ fn insert(
 fn doc_open(path: &str) -> Robj {
     guard(|| {
         let doc = Document::open(path)?;
-        let handle = ExternalPtr::new(RefCell::new(doc));
+        let handle = ExternalPtr::new(RefCell::new(Some(doc)));
         single_threaded(|| unsafe {
             R_SetExternalPtrProtected(handle.get(), Robj::from(HANDLE_MARKER).get());
         });
         Ok(handle.into())
+    })
+}
+
+/// Frees the document; the handle then refuses every call.
+#[extendr]
+fn doc_close(doc: Robj) -> Robj {
+    guard(|| {
+        let handle = checked_handle(&doc)?;
+        let mut d = handle
+            .try_borrow_mut()
+            .map_err(|_| Fail::invalid("the document is in use by another call"))?;
+        Ok(Robj::from(d.take().is_some()))
     })
 }
 
@@ -460,10 +498,21 @@ fn typst_input(
 }
 
 /// Typst source as content: `list(ok = json)` with the content model's
-/// JSON form and the warnings.
+/// JSON form and the warnings. With `max_memory_mb`, this process may hold
+/// that much more heap from now on, and stops when it would hold more:
+/// only a child R process that `add_typst(max_memory =)` started for this
+/// one conversion passes it.
 #[extendr]
-fn typst_convert(source: &str, file: Option<&str>, root: Option<&str>) -> Robj {
+fn typst_convert(
+    source: &str,
+    file: Option<&str>,
+    root: Option<&str>,
+    max_memory_mb: Option<f64>,
+) -> Robj {
     guard(|| {
+        if let Some(mb) = max_memory_mb {
+            tabellion_typst::memory::limit_more((mb.max(0.0) * 1048576.0) as u64);
+        }
         let input = typst_input(source, file, root)?;
         let done = tabellion_typst::convert(&input)?;
         let warnings: Vec<String> = done.warnings.iter().map(|w| w.to_string()).collect();
@@ -733,6 +782,7 @@ fn engine_panic_probe() -> Robj {
 extendr_module! {
     mod tabellion;
     fn doc_open;
+    fn doc_close;
     fn doc_save;
     fn doc_insert;
     fn doc_add_table;

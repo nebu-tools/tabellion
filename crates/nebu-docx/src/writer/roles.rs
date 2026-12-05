@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::content::{Border, LineStyle, RowLook, TableStyleDef};
-use crate::view::{StyleKind, Styles};
+use crate::view::{StyleKind, Styles, style_key};
 use crate::{Document, Error, ns};
 
 use super::TableStyle;
@@ -246,7 +246,7 @@ impl StyleBook {
             return Some(s.id.clone());
         }
         self.added
-            .get(&name.to_lowercase())
+            .get(&style_key(name))
             .filter(|(_, k)| *k == kind)
             .map(|(id, _)| id.clone())
     }
@@ -341,8 +341,7 @@ impl StyleBook {
 
     fn note_added(&mut self, id: &str, name: &str, kind: StyleKind) {
         self.ids.insert(id.to_lowercase());
-        self.added
-            .insert(name.to_lowercase(), (id.to_string(), kind));
+        self.added.insert(style_key(name), (id.to_string(), kind));
         self.added.insert(id.to_lowercase(), (id.to_string(), kind));
         self.added_names.push(name.to_string());
     }
@@ -486,7 +485,7 @@ impl StyleBook {
         defs: &[TableStyleDef],
         name: &str,
     ) -> Result<String, Error> {
-        if let Some(def) = defs.iter().find(|d| d.name.eq_ignore_ascii_case(name)) {
+        if let Some(def) = defs.iter().find(|d| style_key(&d.name) == style_key(name)) {
             return self.ensure(doc, &TableStyle::Defined(Box::new(def.clone())));
         }
         self.ensure(doc, &TableStyle::Named(name.to_string()))
@@ -508,6 +507,17 @@ impl StyleBook {
                 if def.name.trim().is_empty() {
                     return Err(Error::Invalid("a table style needs a name".into()));
                 }
+                // Written without the spaces around it, as Word keeps it.
+                let trimmed;
+                let def = if def.name.trim() != def.name {
+                    trimmed = TableStyleDef {
+                        name: def.name.trim().to_string(),
+                        ..(**def).clone()
+                    };
+                    &trimmed
+                } else {
+                    &**def
+                };
                 // The base: Normal Table, added if missing.
                 let base = match self.find(StyleKind::Table, "Normal Table") {
                     Some(id) => id,

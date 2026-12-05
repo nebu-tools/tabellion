@@ -4,7 +4,16 @@
 \alias{add_typst}
 \title{Add Typst content}
 \usage{
-add_typst(doc, source, at = end(), author = NULL, date = NULL, dir = NULL)
+add_typst(
+  doc,
+  source,
+  at = end(),
+  author = NULL,
+  date = NULL,
+  dir = NULL,
+  timeout = NULL,
+  max_memory = NULL
+)
 }
 \arguments{
 \item{doc}{A document from \code{\link[=open_docx]{open_docx()}}.}
@@ -23,6 +32,12 @@ string such as \code{"2026-06-30 09:00"}, in UTC; \code{NULL} for now.}
 
 \item{dir}{The directory that pictures and imports of source given as
 text are relative to; \code{NULL} to read no files.}
+
+\item{timeout}{Seconds the evaluation may take, rounded up to whole
+seconds, or \code{NULL} for no limit.}
+
+\item{max_memory}{Megabytes of memory the evaluation may hold, or \code{NULL}
+for no limit.}
 }
 \description{
 Typst source, often built in R with \code{\link[=sprintf]{sprintf()}} or \code{\link[=paste]{paste()}}, becomes
@@ -41,6 +56,25 @@ line and column; an error Typst reports is of class
 \code{tabellion_error_typst}. What is left to Word's styles, such as vertical
 spacing, gives a warning of class \code{tabellion_warning}.
 }
+\section{What bounds an evaluation}{
+
+Typst source is a program, and it runs inside the R session; Typst has
+no way to stop it from outside. Tabellion reads files only under the
+source's directory (or \code{dir}), refuses a symbolic link that leads out of
+it, reads at most 1,000 files of at most 64 MiB each, and imports no
+package but the built-in \verb{@local/tabellion}; nothing is downloaded.
+Typst's own limits on loop iterations and call depth apply. The mapping
+counts what it builds and stops with an error of class
+\code{tabellion_error_limit} at the engine's limits (4 million blocks,
+inlines, rows and cells; 256 MiB of text). Time and memory are not
+bounded in the session: set \code{timeout} or \code{max_memory} to run the
+evaluation in a child R process of its own, which is stopped at the
+limit with an error of class \code{tabellion_error_limit}. The child loads
+the installed package, so this needs tabellion installed, not loaded
+from its sources, and costs the start of an R process (about a
+second).
+}
+
 \examples{
 doc <- open_docx(system.file("examples", "report-template.docx", package = "tabellion"))
 best <- "South"

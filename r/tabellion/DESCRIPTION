@@ -1,7 +1,10 @@
 Package: tabellion
 Title: Build and Edit Word Documents from R and Typst
 Version: 0.1.0
-Authors@R: person("Tabellion authors", role = c("aut", "cre"), email = "tabellion@example.com")
+Authors@R: c(
+    person("Tabellion authors", role = c("aut", "cre"), email = "tabellion@example.com"),
+    person("Authors of the vendored Rust crates", role = "cph",
+           comment = "see inst/COPYRIGHTS in a release"))
 Description: Builds and edits Word (.docx) documents from R and Typst
     without Word, through a Rust engine that changes nothing in a document
     that it does not touch. Data frames become tables in real Word table
@@ -10,6 +13,8 @@ Description: Builds and edits Word (.docx) documents from R and Typst
     changes by a named author, and tables, text, fields, comments and
     revisions read back into R.
 License: AGPL-3
+Copyright: The Rust crates vendored in a release, and their licences, are
+    listed in inst/COPYRIGHTS.
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 NeedsCompilation: yes

@@ -186,3 +186,106 @@ fn tracks_equations_and_settles_them() {
         );
     }
 }
+
+/// What a document's revisions are, as (author, kind) pairs.
+fn authors(doc: &mut Document) -> Vec<(String, String)> {
+    doc.views()
+        .unwrap()
+        .revisions()
+        .iter()
+        .map(|r| (r.author.clone(), format!("{:?}", r.kind)))
+        .collect()
+}
+
+#[test]
+fn settles_every_mark_of_a_replaced_insertion_by_another_author() {
+    let original = support::lark_inserted_summary();
+    let mut doc = Document::from_bytes(original.clone()).unwrap();
+    let accepted_original = text(&mut doc, Revisions::Accepted);
+    let rejected_original = text(&mut doc, Revisions::Rejected);
+    assert!(accepted_original.contains("The summary goes here."));
+    assert!(!rejected_original.contains("The summary goes here."));
+    let new = Content::from_json(
+        br#"[{"type": "paragraph", "content": [{"type": "text", "text": "A new summary."}]}]"#,
+    )
+    .unwrap();
+    let l: Locator = "bookmark:summary".parse().unwrap();
+    let at = Place::Replace(doc.views().unwrap().locate(&l).unwrap().node);
+    let tanager = Track {
+        author: "P. Tanager".into(),
+        date: "2026-06-30T09:00:00Z".into(),
+    };
+    let o = WriteOptions {
+        track: Some(tanager),
+        ..WriteOptions::for_content(&new, None)
+    };
+    doc.insert(at, &new.blocks, &o).unwrap();
+    let bytes = doc.to_bytes().unwrap();
+    valid(&bytes);
+    let accepted = text(&mut doc, Revisions::Accepted);
+    assert!(accepted.contains("A new summary.") && !accepted.contains("The summary goes"));
+    // P. Tanager's deletion of A. Lark's text stands inside the insertion.
+    let xml = String::from_utf8(support::entry(&bytes, "word/document.xml")).unwrap();
+    assert!(
+        xml.contains(r#"w:author="A. Lark" w:date="2026-06-01T09:00:00Z"><w:del "#),
+        "{xml}"
+    );
+    let settled = |accept: bool, author: Option<&str>| {
+        let mut d = Document::from_bytes(bytes.clone()).unwrap();
+        settle(&mut d, accept, author).unwrap();
+        let out = d.to_bytes().unwrap();
+        valid(&out);
+        Document::from_bytes(out).unwrap()
+    };
+    // Accept all: no revision is left, and the text is the new summary.
+    let mut all = settled(true, None);
+    assert_eq!(authors(&mut all), vec![]);
+    assert_eq!(text(&mut all, Revisions::Accepted), accepted);
+    // Reject all: A. Lark's paragraph goes with its mark.
+    let mut none = settled(false, None);
+    assert_eq!(authors(&mut none), vec![]);
+    assert_eq!(text(&mut none, Revisions::Accepted), rejected_original);
+    // By one author: the other's revisions stay, and settling them next
+    // gives what settling all at once gives.
+    for accept in [true, false] {
+        for (first, second) in [("A. Lark", "P. Tanager"), ("P. Tanager", "A. Lark")] {
+            let mut d = settled(accept, Some(first));
+            let left = authors(&mut d);
+            assert!(
+                left.iter().all(|(a, _)| a == second),
+                "accept {accept} by {first}: {left:?}"
+            );
+            settle(&mut d, accept, Some(second)).unwrap();
+            assert_eq!(authors(&mut d), vec![]);
+            let want = if accept {
+                &accepted
+            } else {
+                &rejected_original
+            };
+            assert_eq!(
+                &text(&mut d, Revisions::Accepted),
+                want,
+                "{first} then {second}"
+            );
+        }
+    }
+    // Accepting A. Lark's insertion leaves P. Tanager's replacement whole.
+    let mut d = settled(true, Some("A. Lark"));
+    let left = authors(&mut d);
+    assert!(
+        left.contains(&("P. Tanager".into(), "Deletion".into())),
+        "{left:?}"
+    );
+    assert!(
+        left.contains(&("P. Tanager".into(), "Insertion".into())),
+        "{left:?}"
+    );
+    // Rejecting P. Tanager's change gives A. Lark's insertion back whole.
+    let mut d = settled(false, Some("P. Tanager"));
+    let left = authors(&mut d);
+    assert!(
+        !left.is_empty() && left.iter().all(|(a, k)| a == "A. Lark" && k == "Insertion"),
+        "{left:?}"
+    );
+    assert_eq!(text(&mut d, Revisions::Accepted), accepted_original);
+}

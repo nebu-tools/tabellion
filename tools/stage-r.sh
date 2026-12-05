@@ -3,7 +3,9 @@
 # builds: copies the two unpublished engine crates into src/rust/local,
 # rewrites the staged manifests to point at them, drops dev-dependencies,
 # seeds the release lockfile from the workspace lock, and vendors the
-# registry sources into src/rust/vendor.tar.xz for offline builds.
+# registry sources into src/rust/vendor.tar.xz for offline builds, after
+# checking their licences (tools/licenses.py, which writes
+# inst/COPYRIGHTS).
 #
 # Run from the repository root after committing the packaging files:
 #   tools/stage-r.sh
@@ -11,6 +13,7 @@
 #   R CMD build "$STAGE/tabellion"
 set -eu
 
+repo=$(pwd)
 export STAGE
 STAGE=$(mktemp -d)
 mkdir "$STAGE/tabellion"
@@ -83,6 +86,10 @@ for crate in pathlib.Path(sys.argv[1]).iterdir():
     if changed:
         sums.write_text(json.dumps(meta))
 FIX
+    # Every vendored crate's licence must allow the AGPL-3.0 release; the
+    # list goes in inst/COPYRIGHTS, and a crate without its licence text
+    # gets one.
+    python3 -I "$repo/tools/licenses.py" rust/vendor ../inst/COPYRIGHTS
     tar -C rust -cJf rust/vendor.tar.xz vendor
     rm -rf rust/vendor
 )

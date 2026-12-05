@@ -75,6 +75,9 @@ impl<'a> Mapper<'_, 'a, '_> {
                 },
             ),
         };
+        // Typst has resolved the grid; count its cells and rows before
+        // mapping any of them.
+        self.count(c.span(), grid.entries.len().saturating_add(height))?;
         let mut rows: Vec<Row> = (0..height).map(|_| Row { cells: Vec::new() }).collect();
         for (i, entry) in grid.entries.iter().enumerate() {
             let Entry::Cell(cell) = entry else { continue };

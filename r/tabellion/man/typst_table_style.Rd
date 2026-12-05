@@ -26,6 +26,11 @@ so a table looks the same in the Typst output and in Word.
   header: (fill: rgb("#7f6000"), color: white, bold: true),
   band-fill: rgb("#fff2cc"), numbers: "decimal")
 }\if{html}{\out{</div>}}
+
+The source is evaluated in the R session, under the same bounds as in
+\code{\link[=add_typst]{add_typst()}} (see "What bounds an evaluation" there): it reads files
+only under the file's directory and imports no package but the built-in
+one. Time and memory are not bounded here.
 }
 \examples{
 styles <- system.file("examples", "styles.typ", package = "tabellion")

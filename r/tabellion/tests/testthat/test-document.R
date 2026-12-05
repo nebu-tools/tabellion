@@ -18,3 +18,19 @@ test_that("places name blocks in one way each", {
   expect_error(before(heading = "A", bookmark = "b"), class = "tabellion_error_invalid")
   expect_error(after(), class = "tabellion_error_invalid")
 })
+
+test_that("a closed or restored handle gives an R error, not a crash", {
+  doc <- open_docx(template())
+  rds <- tempfile(fileext = ".rds")
+  saveRDS(doc, rds)
+  restored <- readRDS(rds)
+  expect_error(docx_blocks(restored), "restored from a saved workspace",
+               class = "tabellion_error_closed")
+  expect_error(add_paragraph(restored, "More."), class = "tabellion_error_closed")
+  expect_output(print(restored), "closed")
+  close_docx(doc)
+  expect_error(docx_text(doc), "closed with close_docx", class = "tabellion_error_closed")
+  expect_error(save_docx(doc, tempfile(fileext = ".docx")), class = "tabellion_error_closed")
+  expect_output(print(doc), "closed")
+  expect_silent(close_docx(doc))
+})
