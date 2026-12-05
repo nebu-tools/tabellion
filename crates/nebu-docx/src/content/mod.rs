@@ -124,6 +124,12 @@ pub enum Block {
         /// `wps` and `mc` are bound; the XML may bind others itself.
         xml: String,
     },
+    /// A reference to a block in a source document to copy byte-for-byte,
+    /// such as a content control or text box emitted as `#keep("p:...")`.
+    Keep {
+        /// The block id (`p:HEX`, `t:HEX`, or `#INDEX`).
+        id: String,
+    },
 }
 
 /// A list: items, each with its text and an optional list inside it.

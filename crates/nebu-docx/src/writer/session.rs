@@ -252,7 +252,7 @@ fn has_fields_or_labels(blocks: &[Block]) -> bool {
                     }
                 }
             }
-            Block::Raw { .. } => return true,
+            Block::Raw { .. } | Block::Keep { .. } => return true,
             Block::PageBreak | Block::Image { .. } => {}
         }
         while let Some(i) = inl.pop() {

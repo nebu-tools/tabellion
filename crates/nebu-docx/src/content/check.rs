@@ -650,6 +650,20 @@ impl Checker<'_> {
                 Ok(())
             }
             Block::Raw { xml } => check_raw(xml, true).map_err(|e| at(&format!("{p}.xml"), e)),
+            Block::Keep { id } => {
+                if w.cell || w.note {
+                    return Err(at(
+                        p,
+                        format!(
+                            "a keep block cannot stand in a {}",
+                            if w.cell { "table cell" } else { "footnote" }
+                        ),
+                    ));
+                }
+                id.parse::<crate::view::BlockId>()
+                    .map(|_| ())
+                    .map_err(|e| at(&format!("{p}.id"), e))
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 //! The tabellion command line.
 
 mod bounded;
+mod convert_cli;
 mod inspect;
 mod layout;
 mod pack_cli;
@@ -385,6 +386,47 @@ enum Command {
         input: PathBuf,
         /// Where to write the copy.
         output: PathBuf,
+    },
+    /// Convert between Word (.docx), Typst (.typ), Markdown (.md), and JSON (.json).
+    ///
+    /// Formats are inferred from file extensions unless overridden with --from or --to.
+    /// Word -> Typst emits #keep("<block-id>") for content controls and text boxes so
+    /// Typst -> Word copies them byte-for-byte from --source (or --template).
+    Convert {
+        /// Input file (.docx, .typ, .md, or .json).
+        input: PathBuf,
+        /// Output file (.docx, .typ, .md, or .json).
+        output: PathBuf,
+        /// Template .docx when writing a Word document.
+        #[arg(long, value_name = "FILE")]
+        template: Option<PathBuf>,
+        /// Source .docx for #keep("...") blocks when writing a Word document.
+        #[arg(long, value_name = "FILE")]
+        source: Option<PathBuf>,
+        /// Optional pack TOML file for style roles and captions.
+        #[arg(long, value_name = "FILE")]
+        pack: Option<PathBuf>,
+        /// Which text tracked changes leave when reading .docx: accepted, rejected, or current.
+        #[arg(long, value_enum, default_value = "accepted")]
+        revisions: RevisionView,
+        /// Write new blocks as tracked insertions by this author (when writing .docx).
+        #[arg(long, value_name = "AUTHOR")]
+        author: Option<String>,
+        /// Override input format (docx, typst, markdown, json).
+        #[arg(long, value_enum)]
+        from: Option<convert_cli::ConvertFormat>,
+        /// Override output format (docx, typst, markdown, json).
+        #[arg(long, value_enum)]
+        to: Option<convert_cli::ConvertFormat>,
+        /// Stop Typst evaluation after this many seconds (exit status 4).
+        #[arg(long, value_name = "SECONDS")]
+        timeout: Option<f64>,
+        /// Stop Typst evaluation when it holds more than this many megabytes of memory (exit status 5).
+        #[arg(long, value_name = "MB")]
+        max_memory: Option<u64>,
+        /// Print the summary as JSON for programs.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1677,6 +1719,48 @@ fn main() -> ExitCode {
                 pack,
                 json,
             } => pack_cli::apply_cmd(input, ops, output, pack.as_deref(), *json),
+            Command::Convert {
+                input,
+                output,
+                template,
+                source,
+                pack,
+                revisions,
+                author,
+                from,
+                to,
+                timeout,
+                max_memory,
+                json,
+            } => {
+                let bounds = bounded::Bounds {
+                    timeout: match timeout {
+                        Some(t) if !(t.is_finite() && *t > 0.0) => {
+                            return Err("--timeout takes a number of seconds above 0".into());
+                        }
+                        Some(t) => Some(std::time::Duration::from_secs_f64(*t)),
+                        None => None,
+                    },
+                    max_memory_mb: *max_memory,
+                };
+                convert_cli::run(convert_cli::ConvertArgs {
+                    input,
+                    output,
+                    template: template.as_deref(),
+                    source: source.as_deref(),
+                    pack: pack.as_deref(),
+                    revisions: match revisions {
+                        RevisionView::Accepted => Revisions::Accepted,
+                        RevisionView::Rejected => Revisions::Rejected,
+                        RevisionView::Current => Revisions::Current,
+                    },
+                    author: author.as_deref(),
+                    from: *from,
+                    to: *to,
+                    bounds,
+                    json: *json,
+                })
+            }
         }
     };
     match std::panic::catch_unwind(run) {

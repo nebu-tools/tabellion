@@ -343,9 +343,12 @@ impl Reader<'_> {
             "raw" => Block::Raw {
                 xml: o.string("xml")?,
             },
+            "keep" => Block::Keep {
+                id: o.string("id")?,
+            },
             other => {
                 return Err(p.key("type").err(format!(
-                    "{other:?} is not a block; the blocks are paragraph, heading, list, table, figure, image, equation, page_break and raw"
+                    "{other:?} is not a block; the blocks are paragraph, heading, list, table, figure, image, equation, page_break, raw and keep"
                 )));
             }
         };

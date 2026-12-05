@@ -37,6 +37,10 @@ use crate::{Cx, Error, Warning};
 
 /// The label of the marker `styled-table` puts before its table.
 const STYLE_MARKER: &str = "tabellion-table-style";
+/// The label of the marker `keep("...")` puts in block position.
+const KEEP_MARKER: &str = "tabellion-keep";
+/// The label of the marker `styled("...")[...]` puts before a block.
+const BLOCK_STYLE_MARKER: &str = "tabellion-style";
 
 /// How text is formatted around a point: the marks of enclosing elements
 /// (strong, emph, underline …) and the baseline to compare styles with.
@@ -58,6 +62,7 @@ pub(crate) struct Mapper<'m, 'a, 'e> {
     pub(crate) warnings: Vec<Warning>,
     pub(crate) table_styles: Vec<TableStyleDef>,
     pending: Option<Pending<'a>>,
+    pending_style: Option<String>,
     /// Elements realised and cells read so far, against
     /// `ContentLimits::max_items`.
     items: usize,
@@ -74,6 +79,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             warnings: Vec::new(),
             table_styles: Vec::new(),
             pending: None,
+            pending_style: None,
             items: 0,
             text_bytes: 0,
             depth: 0,
@@ -204,6 +210,16 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             let mut para = Para::default();
             for (c, s) in pairs {
                 if let Some(tag) = c.to_packed::<TagElem>() {
+                    if let Some(keep_id) = this.keep_marker(tag)? {
+                        para.flush(&mut blocks);
+                        blocks.push(Block::Keep { id: keep_id });
+                        continue;
+                    }
+                    if let Some(style_name) = this.style_marker(tag)? {
+                        para.flush(&mut blocks);
+                        this.pending_style = Some(style_name);
+                        continue;
+                    }
                     if this.marker(tag, s)? {
                         para.flush(&mut blocks);
                     }
@@ -220,6 +236,9 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                     para.align = this.align_of(s, ctx.base);
                 }
                 this.inline(c, s, ctx, &mut para.inlines)?;
+                if !para.inlines.is_empty() && para.style.is_none() {
+                    para.style = this.pending_style.take();
+                }
             }
             para.flush(&mut blocks);
             Ok(blocks)
@@ -334,19 +353,30 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         if let Some(table) = c.to_packed::<TableElem>() {
             para.flush(blocks);
             let pending = self.pending.take();
-            let t = self.table(
+            let pending_style = self.pending_style.take();
+            let mut t = self.table(
                 c,
                 table,
                 s,
                 ctx,
                 pending.as_ref().map(|p| (&p.def, p.styles)),
             )?;
+            if t.style.is_none() {
+                t.style = pending_style;
+            }
             blocks.push(Block::Table(t));
             return Ok(true);
         }
         if let Some(figure) = c.to_packed::<FigureElem>() {
             para.flush(blocks);
-            blocks.push(self.figure(c, figure, s, ctx)?);
+            let pending_style = self.pending_style.take();
+            let mut fig = self.figure(c, figure, s, ctx)?;
+            if let Block::Table(ref mut t) = fig
+                && t.style.is_none()
+            {
+                t.style = pending_style;
+            }
+            blocks.push(fig);
             return Ok(true);
         }
         if let Some(eq) = c.to_packed::<EquationElem>()
@@ -422,6 +452,71 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         Ok(false)
     }
 
+    /// Reads a `#keep("...")` marker tag, returning the validated block id.
+    fn keep_marker(&mut self, tag: &Packed<TagElem>) -> Result<Option<String>, Error> {
+        let typst_library::introspection::Tag::Start(elem, _) = &tag.tag else {
+            return Ok(None);
+        };
+        let Some(meta) = elem.to_packed::<MetadataElem>() else {
+            return Ok(None);
+        };
+        if elem.label().map(|l| l.resolve().as_str() == KEEP_MARKER) != Some(true) {
+            return Ok(None);
+        }
+        let id = match &meta.value {
+            Value::Dict(dict) => match dict.get("tabellion-keep").ok() {
+                Some(Value::Str(s)) => s.to_string(),
+                _ => {
+                    return Err(Error::Typst {
+                        place: self.cx.place(elem.span()),
+                        message: "keep needs a block id string".into(),
+                    });
+                }
+            },
+            _ => {
+                return Err(Error::Typst {
+                    place: self.cx.place(elem.span()),
+                    message: "keep needs a block id string".into(),
+                });
+            }
+        };
+        id.parse::<nebu_docx::BlockId>().map_err(|e| Error::Typst {
+            place: self.cx.place(elem.span()),
+            message: format!("invalid keep block id: {e}"),
+        })?;
+        Ok(Some(id))
+    }
+
+    /// Reads a `#styled("...")[...]` marker tag, returning the style name.
+    fn style_marker(&mut self, tag: &Packed<TagElem>) -> Result<Option<String>, Error> {
+        let typst_library::introspection::Tag::Start(elem, _) = &tag.tag else {
+            return Ok(None);
+        };
+        let Some(meta) = elem.to_packed::<MetadataElem>() else {
+            return Ok(None);
+        };
+        if elem
+            .label()
+            .map(|l| l.resolve().as_str() == BLOCK_STYLE_MARKER)
+            != Some(true)
+        {
+            return Ok(None);
+        }
+        match &meta.value {
+            Value::Dict(dict) => match dict.get("tabellion-style").ok() {
+                Some(Value::Str(s)) => Ok(Some(s.to_string())),
+                _ => Err(Error::Typst {
+                    place: self.cx.place(elem.span()),
+                    message: "styled needs a style name string".into(),
+                }),
+            },
+            _ => Err(Error::Typst {
+                place: self.cx.place(elem.span()),
+                message: "styled needs a style name string".into(),
+            }),
+        }
+    }
+
     /// Reads the marker `styled-table` puts before its table, which
     /// realisation hands over in the start tag of the metadata. True if
     /// the tag was one.
@@ -474,7 +569,10 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
     ) -> Result<(), Error> {
         self.descend(content.span(), |this| {
             for (c, s) in this.realize(content, styles)? {
-                if c.is::<TagElem>() {
+                if let Some(tag) = c.to_packed::<TagElem>() {
+                    if this.keep_marker(tag)?.is_some() {
+                        return Err(this.unsupported(c.span(), format!("`keep` in {within}")));
+                    }
                     continue;
                 }
                 if c.is::<ParbreakElem>() {
@@ -1012,12 +1110,14 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
 struct Para {
     inlines: Vec<Inline>,
     align: Option<Align>,
+    style: Option<String>,
 }
 
 impl Para {
     fn flush(&mut self, blocks: &mut Vec<Block>) {
         trim(&mut self.inlines);
         let align = self.align.take();
+        let style = self.style.take();
         if self.inlines.is_empty() {
             return;
         }
@@ -1028,7 +1128,11 @@ impl Para {
             });
             return;
         }
-        blocks.push(paragraph(inlines, align));
+        blocks.push(Block::Paragraph {
+            style,
+            align,
+            content: inlines,
+        });
     }
 }
 

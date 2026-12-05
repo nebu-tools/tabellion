@@ -156,19 +156,27 @@ impl Run {
 }
 
 pub(super) fn write(t: &Tree) -> String {
-    let mut out = String::with_capacity(t.bufs.first().map_or(1024, |b| b.len() + 1024));
-    let mut env = Env {
-        bindings: vec![],
-        fast: Some(0),
-    };
-    let mut run = Run::default();
-    let mut stack: Vec<Frame<'_>> = t
+    let stack: Vec<Frame<'_>> = t
         .n(DOCUMENT)
         .children
         .iter()
         .rev()
         .map(|&c| Frame::Enter(c))
         .collect();
+    write_frames(t, stack, t.bufs.first().map_or(1024, |b| b.len() + 1024))
+}
+
+pub(super) fn write_subtree(t: &Tree, root: Ix) -> String {
+    write_frames(t, vec![Frame::Enter(root)], 256)
+}
+
+fn write_frames<'t>(t: &'t Tree, mut stack: Vec<Frame<'t>>, cap: usize) -> String {
+    let mut out = String::with_capacity(cap);
+    let mut env = Env {
+        bindings: vec![],
+        fast: Some(0),
+    };
+    let mut run = Run::default();
     while let Some(frame) = stack.pop() {
         let id = match frame {
             Frame::Close { tag, env_len, fast } => {

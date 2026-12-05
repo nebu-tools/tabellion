@@ -83,3 +83,10 @@
     )
   }
 }
+
+// Keep a block from the source Word document byte-for-byte by its stable id
+// (such as "p:1A2B3C4D", "t:3F2A11C0", or "#5").
+#let keep(id) = {
+  assert(type(id) == str, message: "keep needs a block id string")
+  [#metadata((tabellion-keep: id))<tabellion-keep>]
+}

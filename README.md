@@ -324,6 +324,25 @@ one `--author` or of all; `replace --author NAME` tracks its change.
 aligns blocks by content, runs word-level diffs in changed paragraphs and
 table cells, and records formatting-only changes as `rPrChange` and
 `pPrChange`; untouched blocks of `NEW` keep their bytes.
+`tabellion convert INPUT OUTPUT` converts bidirectionally between Word
+(`.docx`), Typst (`.typ`), pandoc-compatible Markdown (`.md`), and Tabellion's
+content model JSON (`.json`), inferring formats from file extensions (or
+`--from`/`--to`). Converting from `.docx` supports `--revisions
+accepted|rejected|current` and `--pack FILE`, extracts embedded images into
+`<stem>_media/`, and emits `#keep("<block-id>")` in Typst for content controls
+and text boxes. Converting to `.docx` takes `--template FILE` (and optional
+`--source FILE` for `#keep` blocks, `--pack FILE`, `--author NAME`, `--timeout`,
+and `--max-memory`) and copies kept blocks byte-for-byte with their package
+relationships, media, styles, numbering, notes, and bookmarks:
+
+```sh
+tabellion convert report.docx report.typ
+tabellion convert report.docx report.md
+tabellion convert report.docx report.json
+tabellion convert fragment.typ out.docx --template samples/report-template.docx --source report.docx
+tabellion convert notes.md out.docx --template samples/report-template.docx
+```
+
 `tabellion bench FILE --find TEXT --with TEXT`
 times a replacement without writing anything.
 
