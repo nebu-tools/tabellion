@@ -1003,3 +1003,97 @@ fill = true
         "{findings_after:?}"
     );
 }
+
+#[test]
+fn set_caption_handles_empty_seq_cache_and_plain_captions_without_seq() {
+    for track in [false, true] {
+        // Case 1: Empty SEQ cache in "Figure {SEQ}: Figure" must not replace the prefix "Figure".
+        let mut doc = open_sample();
+        append_body_xml(
+            &mut doc,
+            concat!(
+                r#"<w:p>"#,
+                r#"<w:bookmarkStart w:id="91" w:name="_Ref_empty_seq"/>"#,
+                r#"<w:r><w:t xml:space="preserve">Figure </w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r#"<w:r><w:instrText xml:space="preserve"> SEQ Figure \* ARABIC </w:instrText></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve">: Figure</w:t></w:r>"#,
+                r#"<w:bookmarkEnd w:id="91"/>"#,
+                r#"</w:p>"#,
+            ),
+        );
+        let apply_file: ApplyFile = serde_json::from_str(&format!(
+            r#"{{
+                "author": "Editor",
+                "track": {track},
+                "operations": [
+                    {{"op": "set_caption", "target": {{"label": "empty_seq"}}, "caption": "Updated"}}
+                ]
+            }}"#
+        ))
+        .unwrap();
+        ops::apply(
+            &mut doc,
+            &apply_file,
+            &ApplyOptions {
+                base_dir: None,
+                pack: None,
+                typst: &NoTypst,
+            },
+        )
+        .unwrap();
+        let bytes = doc.to_bytes().unwrap();
+        let errs = support::xsd::validate_docx(&bytes);
+        assert!(errs.is_empty(), "{errs:?}");
+        let text = plain_text(&mut doc, Revisions::Accepted);
+        assert!(text.contains("Figure : Updated"), "track={track}: {text}");
+        assert!(!text.contains("Updated : Updated"), "track={track}: {text}");
+
+        // Case 2: Caption paragraph without a SEQ field ("Figure 1: Old") replaces "Old" in place.
+        let mut doc2 = open_sample();
+        append_body_xml(
+            &mut doc2,
+            concat!(
+                r#"<w:p>"#,
+                r#"<w:bookmarkStart w:id="92" w:name="_Ref_no_seq"/>"#,
+                r#"<w:r><w:t>Figure 1: Old</w:t></w:r>"#,
+                r#"<w:bookmarkEnd w:id="92"/>"#,
+                r#"</w:p>"#,
+            ),
+        );
+        let apply_file2: ApplyFile = serde_json::from_str(&format!(
+            r#"{{
+                "author": "Editor",
+                "track": {track},
+                "operations": [
+                    {{"op": "set_caption", "target": {{"label": "no_seq"}}, "caption": "Updated"}}
+                ]
+            }}"#
+        ))
+        .unwrap();
+        ops::apply(
+            &mut doc2,
+            &apply_file2,
+            &ApplyOptions {
+                base_dir: None,
+                pack: None,
+                typst: &NoTypst,
+            },
+        )
+        .unwrap();
+        let bytes2 = doc2.to_bytes().unwrap();
+        let errs2 = support::xsd::validate_docx(&bytes2);
+        assert!(errs2.is_empty(), "{errs2:?}");
+        let text2 = plain_text(&mut doc2, Revisions::Accepted);
+        assert!(
+            text2.contains("Figure 1: Updated"),
+            "track={track}: {text2}"
+        );
+        assert!(
+            !text2.contains("Figure 1: Old: Updated"),
+            "track={track}: {text2}"
+        );
+    }
+}

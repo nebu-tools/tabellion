@@ -1417,15 +1417,21 @@ fn exec_set_caption(
         protect::check_node_edit(tree, caption_para, protected_prefixes, allow_protected)?;
     }
 
-    // Extract the plain text after the last SEQ field in the caption paragraph.
+    // Extract the caption text after the last SEQ field, or after the caption
+    // separator when the caption paragraph has no SEQ field.
     let separator = pack
         .map(|p| p.captions().separator)
         .unwrap_or_else(|| ": ".to_string());
-    let after_seq = {
+    let (seen_field, after_seq) = {
         let tree = doc.xml(&main)?;
         text_after_last_field(tree, caption_para)?
     };
-    let old_text = strip_caption_separator(&after_seq, &separator);
+    let (has_sep, old_text) = if seen_field {
+        let stripped = strip_caption_separator(&after_seq, &separator);
+        (!after_seq.is_empty(), stripped)
+    } else {
+        split_plain_caption_text(&after_seq, &separator)
+    };
     if old_text == new_caption {
         return Ok(0);
     }
@@ -1443,19 +1449,21 @@ fn exec_set_caption(
             &replace_opts,
         )?;
     } else {
-        let full = if after_seq.is_empty() {
-            format!("{separator}{new_caption}")
-        } else {
+        let full = if has_sep || after_seq.is_empty() && !seen_field {
             new_caption.to_string()
+        } else {
+            format!("{separator}{new_caption}")
         };
         insert_text_into_empty_para(doc, &main, caption_para, &full, track)?;
     }
     Ok(1)
 }
 
-/// Collects visible text in `para` that appears after the last field (`fldChar end` or `fldSimple`).
-fn text_after_last_field(tree: &Tree, para: NodeId) -> Result<String, Error> {
+/// Collects visible text in `para` that appears after the last field (`fldChar end` or `fldSimple`),
+/// or the full paragraph text when `para` contains no field.
+fn text_after_last_field(tree: &Tree, para: NodeId) -> Result<(bool, String), Error> {
     let mut after = String::new();
+    let mut full = String::new();
     let mut field_depth = 0i32;
     let mut seen_field = false;
     for node in tree.descendants(para)? {
@@ -1495,12 +1503,34 @@ fn text_after_last_field(tree: &Tree, para: NodeId) -> Result<String, Error> {
                 }
                 cur = tree.parent(a)?;
             }
-            if !skip && seen_field {
-                after.push_str(&tree.text_content(node)?);
+            if !skip {
+                let txt = tree.text_content(node)?;
+                full.push_str(&txt);
+                if seen_field {
+                    after.push_str(&txt);
+                }
             }
         }
     }
-    Ok(after)
+    Ok(if seen_field {
+        (true, after)
+    } else {
+        (false, full)
+    })
+}
+
+fn split_plain_caption_text<'a>(full: &'a str, sep: &str) -> (bool, &'a str) {
+    if !sep.is_empty()
+        && let Some((_, rest)) = full.split_once(sep)
+    {
+        return (true, rest);
+    }
+    for candidate in [": ", ". ", " — ", " – ", " - ", ":"] {
+        if let Some((_, rest)) = full.split_once(candidate) {
+            return (true, rest.trim_start());
+        }
+    }
+    (false, full.trim())
 }
 
 fn strip_caption_separator<'a>(after_seq: &'a str, sep: &str) -> &'a str {

@@ -542,7 +542,7 @@ fn replace_one(
     // text, and text outside the chosen alternate-content branch, is left
     // out entirely. Field ownership starts from the story, so a field
     // that began in an earlier paragraph still holds its result here.
-    let (pieces, offsets) = {
+    let (pieces, offsets, after_field) = {
         let tree = doc.xml(part)?;
         pieces_of(tree, scope, seed, para, rev, opts)?
     };
@@ -557,16 +557,12 @@ fn replace_one(
             }
         }
         MatchMode::AfterLastField(find) => {
-            let mut after_field = 0usize;
-            for (i, piece) in pieces.iter().enumerate() {
-                if piece.blocked == Some("a field") {
-                    after_field = offsets[i] + piece.text.len();
+            if let Some(tail) = haystack.get(after_field..) {
+                if tail.ends_with(find) {
+                    matches.push((haystack.len() - find.len(), find.len()));
+                } else if let Some(at) = tail.rfind(find) {
+                    matches.push((after_field + at, find.len()));
                 }
-            }
-            let mut from = after_field;
-            while let Some(at) = haystack[from..].find(find) {
-                matches.push((from + at, find.len()));
-                from += at + find.len();
             }
         }
         MatchMode::Regex(re) => {
@@ -744,16 +740,18 @@ fn pieces_of(
     para: NodeId,
     rev: Option<&Track>,
     opts: &ReplaceOptions,
-) -> Result<(Vec<Piece>, Vec<usize>), Error> {
+) -> Result<(Vec<Piece>, Vec<usize>, usize), Error> {
     // A paragraph the views do not show has no replaceable text. The
     // nested-block rule does not apply here: cells hold paragraphs.
     if excluded(tree, scope, para, false)? {
-        return Ok((Vec::new(), vec![0]));
+        return Ok((Vec::new(), vec![0], 0));
     }
     let mut depth = seed;
     // The text nodes in order with the field depth at each: replay the
-    // markers as they come.
+    // markers as they come. Also record how many text nodes preceded the last
+    // field boundary so empty cached fields still advance `after_field`.
     let mut texts: Vec<(NodeId, bool)> = Vec::new();
+    let mut last_field_text_end = 0usize;
     for node in tree.descendants(para)? {
         if tree.is(node, Some(W), "fldChar")? {
             if excluded(tree, para, node, false)? {
@@ -761,8 +759,19 @@ fn pieces_of(
             }
             match tree.attribute(node, Some(W), "fldCharType")?.as_deref() {
                 Some("begin") => depth += 1,
-                Some("end") => depth = (depth - 1).max(0),
+                Some("end") => {
+                    depth = (depth - 1).max(0);
+                    if depth == 0 {
+                        last_field_text_end = texts.len();
+                    }
+                }
                 _ => {}
+            }
+            continue;
+        }
+        if tree.is(node, Some(W), "fldSimple")? {
+            if !excluded(tree, para, node, false)? {
+                last_field_text_end = texts.len();
             }
             continue;
         }
@@ -774,7 +783,9 @@ fn pieces_of(
         }
     }
     let mut pieces: Vec<Piece> = Vec::new();
-    for (node, owned) in texts {
+    let mut after_field = 0usize;
+    let mut byte_pos = 0usize;
+    for (idx, (node, owned)) in texts.into_iter().enumerate() {
         let mut blocked: Option<&'static str> = if owned { Some("a field") } else { None };
         let mut protected: Option<String> = None;
         // Insertions, moves and content controls hold the paragraph from
@@ -842,6 +853,10 @@ fn pieces_of(
         if text.is_empty() {
             continue;
         }
+        byte_pos += text.len();
+        if idx < last_field_text_end || blocked == Some("a field") {
+            after_field = byte_pos;
+        }
         pieces.push(Piece {
             node: if is_tab { None } else { Some(node) },
             text,
@@ -853,7 +868,7 @@ fn pieces_of(
     for piece in &pieces {
         offsets.push(offsets.last().expect("an offset") + piece.text.len());
     }
-    Ok((pieces, offsets))
+    Ok((pieces, offsets, after_field))
 }
 
 /// A match located in a fresh walk: the indices of its first and last
@@ -1170,7 +1185,7 @@ fn apply_match(
     undo: &mut Vec<Undo>,
 ) -> Result<(), Error> {
     let tree = doc.xml(part)?;
-    let (pieces, offsets) = pieces_of(tree, scope, seed, para, rev, opts)?;
+    let (pieces, offsets, _) = pieces_of(tree, scope, seed, para, rev, opts)?;
     let located = locate(tree, scope, para, &pieces, &offsets, start, len, rev)?;
     let end = start + len;
     // Split the boundary text nodes so the covered ones hold exactly
