@@ -461,3 +461,104 @@ fn deleted_or_replaced_label_can_be_reused_and_restored_on_rollback() {
     let out = session.to_bytes().unwrap();
     valid(&out);
 }
+
+#[test]
+fn session_allocates_unique_rids_across_image_and_styles_creation_with_rollback() {
+    let ct = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
+        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
+        "<Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+        "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
+        "</Types>",
+    );
+    let rels = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+        "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>",
+        "</Relationships>",
+    );
+    let doc_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        "<w:body>",
+        "<w:p><w:r><w:t>Start.</w:t></w:r></w:p>",
+        "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>",
+        "</w:body></w:document>",
+    );
+    let bytes = support::zip(
+        &[
+            ("[Content_Types].xml", ct.as_bytes()),
+            ("_rels/.rels", rels.as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ],
+        false,
+    );
+
+    let img_a = Block::Image {
+        image: nebu_docx::content::Image::new(support::png(40, 30)),
+    };
+    let img_b = Block::Image {
+        image: nebu_docx::content::Image::new(support::png(60, 20)),
+    };
+    let heading = Block::Heading {
+        level: 1,
+        content: vec![Inline::text("Added heading")],
+        label: None,
+    };
+
+    let mut session = EditSession::from_bytes(bytes).unwrap();
+    // 1. Insert image A: initializes the session relationship cache with next id rId2.
+    session
+        .insert(Place::End, &[img_a], &WriteOptions::default())
+        .unwrap();
+    let after_a = session.to_bytes().unwrap();
+
+    // 2. A failing call that creates styles.xml and adds image B must roll back cleanly,
+    //    leaving both the document bytes and the relationship allocator unchanged.
+    let bad_para = para(vec![Inline::Reference {
+        label: "missing-label".into(),
+    }]);
+    assert!(
+        session
+            .insert(
+                Place::End,
+                &[heading.clone(), img_b.clone(), bad_para],
+                &WriteOptions::default(),
+            )
+            .is_err()
+    );
+    assert_eq!(session.to_bytes().unwrap(), after_a);
+
+    // 3. Second valid insertion: heading (creates styles.xml) + distinct image B.
+    session
+        .insert(Place::End, &[heading, img_b], &WriteOptions::default())
+        .unwrap();
+    let out = session.to_bytes().unwrap();
+    valid(&out);
+
+    let mut reopened = Document::from_bytes(out).unwrap();
+    let doc_rels = reopened.relationships("word/document.xml").unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for r in &doc_rels {
+        assert!(
+            seen.insert(r.id.clone()),
+            "duplicate rId {} in {:?}",
+            r.id,
+            doc_rels
+        );
+    }
+    assert!(
+        doc_rels.iter().any(|r| r.kind.ends_with("/styles")),
+        "expected styles relationship in {doc_rels:?}"
+    );
+    assert_eq!(
+        doc_rels
+            .iter()
+            .filter(|r| r.kind.ends_with("/image"))
+            .count(),
+        2,
+        "expected two distinct image relationships in {doc_rels:?}"
+    );
+    assert_eq!(reopened.views().unwrap().images().len(), 2);
+}

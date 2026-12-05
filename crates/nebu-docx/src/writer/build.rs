@@ -121,7 +121,14 @@ impl Session<'_, '_> {
         state
             .book
             .role(doc, &roles, role, &mut |doc, src, kind, target| {
-                rel_in(&mut state.rels, &mut state.rels_undo, doc, src, kind, target)
+                rel_in(
+                    &mut state.rels,
+                    &mut state.rels_undo,
+                    doc,
+                    src,
+                    kind,
+                    target,
+                )
             })
     }
 
@@ -135,7 +142,14 @@ impl Session<'_, '_> {
         state
             .book
             .table_style(doc, &defs, name, &mut |doc, src, kind, target| {
-                rel_in(&mut state.rels, &mut state.rels_undo, doc, src, kind, target)
+                rel_in(
+                    &mut state.rels,
+                    &mut state.rels_undo,
+                    doc,
+                    src,
+                    kind,
+                    target,
+                )
             })
     }
 
@@ -614,7 +628,14 @@ impl Session<'_, '_> {
         target: Target<'_>,
     ) -> Result<String, Error> {
         let state = &mut *self.state;
-        rel_in(&mut state.rels, &mut state.rels_undo, doc, source, kind, target)
+        rel_in(
+            &mut state.rels,
+            &mut state.rels_undo,
+            doc,
+            source,
+            kind,
+            target,
+        )
     }
 
     /// A picture as a run.

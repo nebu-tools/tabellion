@@ -485,7 +485,6 @@ impl SessionState {
             c.check(&opts.limits)?;
         }
         let had_notes = self.notes_part.is_some();
-        let had_styles = self.book.has_part();
         doc.begin_undo();
         let mut cp = self.begin_checkpoint();
         let res = self
@@ -501,11 +500,6 @@ impl SessionState {
                 doc.commit_undo();
                 if !had_notes && let Some(p) = self.notes_part.clone() {
                     self.stories.push((p, StoryKind::Footnote));
-                }
-                if !had_styles && self.book.has_part() {
-                    // StyleBook::append added a styles part and relationship
-                    // directly on the main part.
-                    self.rels.remove(&self.main.to_ascii_lowercase());
                 }
                 self.commit_checkpoint();
                 Ok(out)
@@ -800,28 +794,47 @@ impl SessionState {
         doc: &mut Document,
         style: &TableStyle,
     ) -> Result<String, Error> {
-        let had_styles = self.book.has_part();
         doc.begin_undo();
-        let cp = self.book.begin_call();
+        let cp = self.begin_checkpoint();
         let res = match style {
-            TableStyle::Named(name) => self.book.table_style(doc, &[], name),
-            TableStyle::Defined(def) => {
+            TableStyle::Named(name) => {
                 self.book
-                    .table_style(doc, &[def.as_ref().clone()], &def.name)
+                    .table_style(doc, &[], name, &mut |doc, src, kind, target| {
+                        super::build::rel_in(
+                            &mut self.rels,
+                            &mut self.rels_undo,
+                            doc,
+                            src,
+                            kind,
+                            target,
+                        )
+                    })
             }
+            TableStyle::Defined(def) => self.book.table_style(
+                doc,
+                &[def.as_ref().clone()],
+                &def.name,
+                &mut |doc, src, kind, target| {
+                    super::build::rel_in(
+                        &mut self.rels,
+                        &mut self.rels_undo,
+                        doc,
+                        src,
+                        kind,
+                        target,
+                    )
+                },
+            ),
         };
         match res {
             Ok(id) => {
                 doc.commit_undo();
-                self.book.commit_call();
-                if !had_styles && self.book.has_part() {
-                    self.rels.remove(&self.main.to_ascii_lowercase());
-                }
+                self.commit_checkpoint();
                 Ok(id)
             }
             Err(e) => {
                 doc.rollback_undo();
-                self.book.rollback_call(cp);
+                self.rollback_checkpoint(cp);
                 Err(e)
             }
         }
