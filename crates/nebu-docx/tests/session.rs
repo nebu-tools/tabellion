@@ -5,7 +5,9 @@
 mod support;
 
 use nebu_docx::content::{Block, Cell, Inline, List, ListItem, Row, Table, TableStyleDef};
-use nebu_docx::{Document, EditSession, Place, TableStyle, TextOptions, WriteOptions};
+use nebu_docx::{
+    Document, EditSession, Error, Limits, Place, TableStyle, TextOptions, Track, WriteOptions,
+};
 
 fn valid(bytes: &[u8]) {
     let e = support::xsd::validate_docx(bytes);
@@ -267,4 +269,195 @@ fn session_ensure_table_style_and_document_mut_resync() {
         .unwrap();
     let bytes = session.to_bytes().unwrap();
     valid(&bytes);
+}
+
+fn minimal_doc(body_xml: &str) -> Vec<u8> {
+    let doc_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+         <w:body>{body_xml}<w:sectPr/></w:body></w:document>"
+    );
+    support::sample_with(&[("word/document.xml", Some(doc_xml.into_bytes()))])
+}
+
+#[test]
+fn insert_rolls_back_when_field_flush_hits_xml_node_limit() {
+    let ct = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
+        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
+        "<Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+        "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
+        "</Types>",
+    );
+    let rels = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+        "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>",
+        "</Relationships>",
+    );
+    let doc_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        "<w:body>",
+        "<w:p><w:r><w:t>First</w:t></w:r></w:p>",
+        "<w:p><w:fldSimple w:instr=\" SEQ Table \"><w:r><w:t>99</w:t></w:r></w:fldSimple></w:p>",
+        "<w:sectPr/>",
+        "</w:body></w:document>",
+    );
+    let bytes = support::zip(
+        &[
+            ("[Content_Types].xml", ct.as_bytes()),
+            ("_rels/.rels", rels.as_bytes()),
+            ("word/document.xml", doc_xml.as_bytes()),
+        ],
+        false,
+    );
+    let limits = Limits {
+        max_xml_nodes: 16,
+        ..Limits::default()
+    };
+    let mut doc = Document::from_bytes_with_limits(bytes, limits).unwrap();
+    let first = doc.views().unwrap().blocks()[0].node;
+    let before = doc.to_bytes().unwrap();
+
+    let err = doc
+        .insert(
+            Place::After(first),
+            &[para(vec![Inline::text("Inserted")])],
+            &WriteOptions::default(),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::Limit {
+                field: "max_xml_nodes",
+                limit: 16,
+                ..
+            }
+        ),
+        "expected max_xml_nodes limit error, got {err:?}"
+    );
+    assert_eq!(
+        doc.to_bytes().unwrap(),
+        before,
+        "failed field flush must roll back the insertion"
+    );
+}
+
+#[test]
+fn inline_raw_field_updates_on_views_and_save() {
+    let bytes = minimal_doc("<w:p><w:r><w:t>Plain</w:t></w:r></w:p>");
+    let raw_seq = para(vec![Inline::Raw {
+        xml: "<w:fldSimple w:instr=\" SEQ Table \"><w:r><w:t>99</w:t></w:r></w:fldSimple>".into(),
+    }]);
+    let opts = WriteOptions::default();
+
+    // EditSession: dirty flag rolls back on error, and updates 99 -> 1 on views and save.
+    let mut session = EditSession::from_bytes(bytes.clone()).unwrap();
+    let bad = para(vec![Inline::Reference {
+        label: "missing".into(),
+    }]);
+    assert!(
+        session
+            .insert(Place::End, &[raw_seq.clone(), bad], &opts)
+            .is_err()
+    );
+    assert!(!session.has_pending_fields());
+
+    session
+        .insert(Place::End, std::slice::from_ref(&raw_seq), &opts)
+        .unwrap();
+    assert!(session.has_pending_fields());
+    let text = session.views().unwrap().text(&TextOptions::default());
+    assert!(!session.has_pending_fields());
+    assert!(text.contains('1') && !text.contains("99"), "{text}");
+
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    session.save(tmp.path()).unwrap();
+    let saved = std::fs::read(tmp.path()).unwrap();
+    let saved_doc = Document::from_bytes(saved).unwrap();
+    let mut saved_doc = saved_doc;
+    let saved_text = saved_doc.views().unwrap().text(&TextOptions::default());
+    assert!(
+        saved_text.contains('1') && !saved_text.contains("99"),
+        "{saved_text}"
+    );
+
+    // Single-call Document::insert also updates 99 -> 1.
+    let mut doc = Document::from_bytes(bytes).unwrap();
+    doc.insert(Place::End, &[raw_seq], &opts).unwrap();
+    let doc_text = doc.views().unwrap().text(&TextOptions::default());
+    assert!(
+        doc_text.contains('1') && !doc_text.contains("99"),
+        "{doc_text}"
+    );
+}
+
+#[test]
+fn deleted_or_replaced_label_can_be_reused_and_restored_on_rollback() {
+    let mut session = EditSession::from_bytes(support::sample()).unwrap();
+    let opts = WriteOptions::default();
+
+    let heading = |text: &str| Block::Heading {
+        level: 1,
+        content: vec![Inline::text(text)],
+        label: Some("reuse".into()),
+    };
+
+    // Insert, delete with empty Replace, and reuse the label.
+    let ins = session
+        .insert(Place::End, &[heading("First")], &opts)
+        .unwrap();
+    let first_node = ins.nodes[0][0];
+    session
+        .insert(Place::Replace(first_node), &[], &opts)
+        .unwrap();
+    let ins2 = session
+        .insert(Place::End, &[heading("Second")], &opts)
+        .unwrap();
+    let second_node = ins2.nodes[0][0];
+
+    // Replace the labeled heading with another block using the same label in one call.
+    let ins3 = session
+        .insert(Place::Replace(second_node), &[heading("Third")], &opts)
+        .unwrap();
+    let third_node = ins3.nodes[0][0];
+
+    // Failed replacement rolls back the removed label so it stays reserved.
+    let bad = para(vec![Inline::Reference {
+        label: "missing".into(),
+    }]);
+    assert!(
+        session
+            .insert(Place::Replace(third_node), &[bad], &opts)
+            .is_err()
+    );
+    assert!(
+        session
+            .insert(Place::End, &[heading("Duplicate after rollback")], &opts)
+            .is_err()
+    );
+
+    // Tracked replacement keeps the deleted block and its bookmark, so the label stays reserved.
+    let tracked = WriteOptions {
+        track: Some(Track::now("Author")),
+        ..WriteOptions::default()
+    };
+    session
+        .insert(
+            Place::Replace(third_node),
+            &[para(vec![Inline::text("Tracked replacement")])],
+            &tracked,
+        )
+        .unwrap();
+    assert!(
+        session
+            .insert(Place::End, &[heading("After tracked delete")], &opts)
+            .is_err()
+    );
+
+    let out = session.to_bytes().unwrap();
+    valid(&out);
 }

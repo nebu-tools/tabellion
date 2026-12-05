@@ -136,7 +136,9 @@ struct StateCheckpoint {
     fields_dirty: bool,
     doc_has_fields: bool,
     added_labels: Vec<String>,
+    removed_labels: Vec<(String, Label)>,
     added_bookmarks: Vec<String>,
+    removed_bookmarks: Vec<String>,
     added_widths: Vec<NodeId>,
 }
 
@@ -255,7 +257,9 @@ fn has_fields_or_labels(blocks: &[Block]) -> bool {
         }
         while let Some(i) = inl.pop() {
             match i {
-                Inline::Reference { .. } | Inline::Field { .. } => return true,
+                Inline::Reference { .. } | Inline::Field { .. } | Inline::Raw { .. } => {
+                    return true;
+                }
                 Inline::Footnote { content } => stack.extend(content.iter()),
                 Inline::Link { content, .. } => inl.extend(content.iter()),
                 _ => {}
@@ -399,7 +403,9 @@ impl SessionState {
             fields_dirty: self.fields_dirty,
             doc_has_fields: self.doc_has_fields,
             added_labels: Vec::new(),
+            removed_labels: Vec::new(),
             added_bookmarks: Vec::new(),
+            removed_bookmarks: Vec::new(),
             added_widths: Vec::new(),
         }
     }
@@ -432,8 +438,14 @@ impl SessionState {
         for k in cp.added_labels {
             self.labels.remove(&k);
         }
+        for (k, v) in cp.removed_labels {
+            self.labels.insert(k, v);
+        }
         for k in cp.added_bookmarks {
             self.bookmarks.remove(&k);
+        }
+        for k in cp.removed_bookmarks {
+            self.bookmarks.insert(k);
         }
         for n in cp.added_widths {
             self.width_of.remove(&n);
@@ -448,6 +460,19 @@ impl SessionState {
         items: &[(Place, &[Block])],
         opts: &WriteOptions,
     ) -> Result<Inserted, Error> {
+        self.insert_all_with_flush(doc, items, opts, false)
+    }
+
+    /// Inserts blocks at one or more places, optionally flushing pending field
+    /// updates inside the same undo transaction so a flush failure rolls back
+    /// the insertion as well.
+    pub(crate) fn insert_all_with_flush(
+        &mut self,
+        doc: &mut Document,
+        items: &[(Place, &[Block])],
+        opts: &WriteOptions,
+        flush: bool,
+    ) -> Result<Inserted, Error> {
         for (i, (_, blocks)) in items.iter().enumerate() {
             let c = Content {
                 blocks: blocks.to_vec(),
@@ -460,18 +485,26 @@ impl SessionState {
             c.check(&opts.limits)?;
         }
         let had_notes = self.notes_part.is_some();
-        let parts_before = doc.parts().count();
+        let had_styles = self.book.has_part();
         doc.begin_undo();
         let mut cp = self.begin_checkpoint();
-        match self.insert_all_inner(doc, items, opts, &mut cp) {
+        let res = self
+            .insert_all_inner(doc, items, opts, &mut cp)
+            .and_then(|mut out| {
+                if flush {
+                    out.renumbered = self.flush_fields_inner(doc)?;
+                }
+                Ok(out)
+            });
+        match res {
             Ok(out) => {
                 doc.commit_undo();
                 if !had_notes && let Some(p) = self.notes_part.clone() {
                     self.stories.push((p, StoryKind::Footnote));
                 }
-                if doc.parts().count() != parts_before {
-                    // A new styles, numbering or footnotes part may have added a
-                    // relationship directly on the main part.
+                if !had_styles && self.book.has_part() {
+                    // StyleBook::append added a styles part and relationship
+                    // directly on the main part.
                     self.rels.remove(&self.main.to_ascii_lowercase());
                 }
                 self.commit_checkpoint();
@@ -492,6 +525,65 @@ impl SessionState {
         opts: &WriteOptions,
         cp: &mut StateCheckpoint,
     ) -> Result<Inserted, Error> {
+        // Resolve every place before the first change.
+        let mut targets = vec![];
+        for (p, _) in items {
+            targets.push(place::resolve(doc, &self.stories, *p)?);
+        }
+        // A place inside a subtree another place replaces would be written
+        // into the detached subtree.
+        for (i, a) in targets.iter().enumerate() {
+            let Anchor::Replace(x) = a.anchor else {
+                continue;
+            };
+            for (j, b) in targets.iter().enumerate() {
+                if i == j || b.part != a.part {
+                    continue;
+                }
+                let node = match b.anchor {
+                    Anchor::Before(n) | Anchor::After(n) | Anchor::Replace(n) => n,
+                    Anchor::Append => continue,
+                };
+                let t = doc.xml(&b.part)?;
+                let mut cur = t.parent(node)?;
+                while let Some(c) = cur {
+                    if c == x {
+                        return Err(Error::Invalid(
+                            "two places overlap: one replaces a block that holds another place"
+                                .into(),
+                        ));
+                    }
+                    cur = t.parent(c)?;
+                }
+            }
+        }
+        // Untracked replacements detach their target subtrees, so remove any
+        // bookmarks and main-story labels inside them before registering new
+        // labels (allowing a replaced label to be reused in the same or a later
+        // call, and restoring them on rollback). Tracked replacements keep the
+        // deleted block in the tree, so their bookmarks stay reserved.
+        if opts.track.is_none() {
+            for t in &targets {
+                let Anchor::Replace(replaced) = t.anchor else {
+                    continue;
+                };
+                let names = subtree_bookmarks(doc.xml(&t.part)?, replaced)?;
+                for name in names {
+                    let bm_low = name.to_lowercase();
+                    if self.bookmarks.remove(&bm_low) {
+                        cp.removed_bookmarks.push(bm_low);
+                    }
+                    if t.story == StoryKind::Main
+                        && let Some(l) = name.strip_prefix("_Ref_")
+                    {
+                        let key = l.to_lowercase();
+                        if let Some(old) = self.labels.remove(&key) {
+                            cp.removed_labels.push((key, old));
+                        }
+                    }
+                }
+            }
+        }
         // The labels of the content, before anything is written, so that a
         // reference may come before its target.
         let mut defined = vec![];
@@ -528,38 +620,6 @@ impl SessionState {
                     kind,
                 },
             );
-        }
-        // Resolve every place before the first change.
-        let mut targets = vec![];
-        for (p, _) in items {
-            targets.push(place::resolve(doc, &self.stories, *p)?);
-        }
-        // A place inside a subtree another place replaces would be written
-        // into the detached subtree.
-        for (i, a) in targets.iter().enumerate() {
-            let Anchor::Replace(x) = a.anchor else {
-                continue;
-            };
-            for (j, b) in targets.iter().enumerate() {
-                if i == j || b.part != a.part {
-                    continue;
-                }
-                let node = match b.anchor {
-                    Anchor::Before(n) | Anchor::After(n) | Anchor::Replace(n) => n,
-                    Anchor::Append => continue,
-                };
-                let t = doc.xml(&b.part)?;
-                let mut cur = t.parent(node)?;
-                while let Some(c) = cur {
-                    if c == x {
-                        return Err(Error::Invalid(
-                            "two places overlap: one replaces a block that holds another place"
-                                .into(),
-                        ));
-                    }
-                    cur = t.parent(c)?;
-                }
-            }
         }
         // Where empty replacements in the body delete: the node after each
         // deleted one, past which the field scan renumbers.
@@ -710,14 +770,9 @@ impl SessionState {
             return Ok(0);
         }
         doc.begin_undo();
-        let nodes = [self.pending_nodes.clone()];
-        let res = super::fields::update(doc, self, &nodes, &self.pending_deleted);
-        match res {
+        match self.flush_fields_inner(doc) {
             Ok(n) => {
                 doc.commit_undo();
-                self.pending_nodes.clear();
-                self.pending_deleted.clear();
-                self.fields_dirty = false;
                 Ok(n)
             }
             Err(e) => {
@@ -727,12 +782,25 @@ impl SessionState {
         }
     }
 
+    /// Runs the field update pass inside the caller's active undo transaction.
+    fn flush_fields_inner(&mut self, doc: &mut Document) -> Result<usize, Error> {
+        if !self.fields_dirty {
+            return Ok(0);
+        }
+        let nodes = [self.pending_nodes.clone()];
+        let n = super::fields::update(doc, self, &nodes, &self.pending_deleted)?;
+        self.pending_nodes.clear();
+        self.pending_deleted.clear();
+        self.fields_dirty = false;
+        Ok(n)
+    }
+
     pub(crate) fn ensure_table_style(
         &mut self,
         doc: &mut Document,
         style: &TableStyle,
     ) -> Result<String, Error> {
-        let parts_before = doc.parts().count();
+        let had_styles = self.book.has_part();
         doc.begin_undo();
         let cp = self.book.begin_call();
         let res = match style {
@@ -746,7 +814,7 @@ impl SessionState {
             Ok(id) => {
                 doc.commit_undo();
                 self.book.commit_call();
-                if doc.parts().count() != parts_before {
+                if !had_styles && self.book.has_part() {
                     self.rels.remove(&self.main.to_ascii_lowercase());
                 }
                 Ok(id)
@@ -898,16 +966,32 @@ impl EditSession {
 }
 
 /// Runs a single-call insertion as a one-call session, flushing fields
-/// immediately.
+/// inside the same undo transaction before returning.
 pub(crate) fn run(
     doc: &mut Document,
     items: &[(Place, &[Block])],
     opts: &WriteOptions,
 ) -> Result<Inserted, Error> {
     let mut state = SessionState::new(doc)?;
-    let mut out = state.insert_all(doc, items, opts)?;
-    out.renumbered = state.flush_fields(doc)?;
+    let out = state.insert_all_with_flush(doc, items, opts, true)?;
     doc.writes += 1;
+    Ok(out)
+}
+
+/// Collects every `w:bookmarkStart` name inside the subtree rooted at `root`.
+fn subtree_bookmarks(tree: &Tree, root: NodeId) -> Result<Vec<String>, Error> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if tree.is(node, Some(W), "bookmarkStart")?
+            && let Some(name) = tree.attribute(node, Some(W), "name")?
+        {
+            out.push(name.to_string());
+        }
+        for child in tree.elements(node)? {
+            stack.push(child);
+        }
+    }
     Ok(out)
 }
 

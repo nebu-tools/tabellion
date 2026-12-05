@@ -1872,24 +1872,31 @@ plus save take 1.26 s from R (53 ms in Rust `EditSession`).
 A document handle in R, and `nebu_docx::EditSession` in Rust, holds one
 edit session over a `Document`. The session reads the document's styles,
 numbering, bookmarks, section widths and existing ids once on the first
-insertion and updates those indices incrementally on each call. Inserting
-at the end of a container finds the last child from the back in constant
-time and splices in place for a single anchor, so each call's work depends
-on what it writes rather than on the size of the document
+insertion and updates those indices incrementally on each call. Appending
+at the end of a container (paragraphs, tables, captions, distinct images)
+finds the tail from the back in O(1) time and splices in place for a single
+anchor, so each append call's work depends on what it writes rather than on
+the size of the document
 (`view::linear::session_insert_cost_is_independent_of_document_size` checks
-that inserting at 5,000 blocks costs no more than at 100).
+that appending at 5,000 blocks costs no more than at 100). Operations that
+still scale with document size are: splicing before or after an early
+anchor in a large container (backward search and vector shift), multi-anchor
+splices in one call (full child-vector pass and child-list undo backup),
+R's non-end named placements (which read `views()` to resolve labels and
+flush pending fields), and the deferred whole-body field update pass.
 
 Caption numbers (`SEQ`) and cross-references (`REF`) are marked dirty when
-an edit touches fields or labels and are updated lazily in one pass on
-`save()`, `to_bytes()`, `views()`, `flush_fields()`, `into_document()` or
-`document_mut()`. A failed call restores the document and the session's
-indices via a per-call undo record of that call's XML tree, package and
-index mutations, rather than snapshotting the whole document. Single-call
-`Document::insert` and `Document::insert_all` run as a one-call session
-and flush fields before returning. `tests/session.rs` verifies that
-repeated session insertions produce byte-equal output to a batch
-`insert_all` (including forward and backward captions and
-cross-references) and that failed calls roll back cleanly.
+an edit touches fields, raw blocks/inlines, or labels and are updated lazily
+in one pass on `save()`, `to_bytes()`, `views()`, `flush_fields()`,
+`into_document()` or `document_mut()`. A failed call restores the document
+and the session's indices via a per-call undo record of that call's XML
+tree, package and index mutations, rather than snapshotting the whole
+document. Single-call `Document::insert` and `Document::insert_all` run as
+a one-call session and flush fields inside the same undo transaction before
+returning, so a field-flush error leaves the document unchanged.
+`tests/session.rs` verifies that repeated session insertions produce
+byte-equal output to a batch `insert_all` (including forward and backward
+captions and cross-references) and that failed calls roll back cleanly.
 
 A `tabellion bench` command is planned: it will measure each step as the
 median of several runs in one process, reading the file from disk each

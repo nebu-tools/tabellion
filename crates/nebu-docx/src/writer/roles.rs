@@ -322,6 +322,10 @@ impl StyleBook {
         id
     }
 
+    pub(crate) fn has_part(&self) -> bool {
+        self.part.is_some()
+    }
+
     /// Appends a `w:style` to the styles part, creating the part if the
     /// document has none.
     fn append(
