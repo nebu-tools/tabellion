@@ -851,12 +851,14 @@ fn tracks_a_replacement_over_its_own_property_change() {
     sorted.sort_unstable();
     sorted.dedup();
     assert_eq!(ids.len(), sorted.len(), "duplicate revision ids: {ids:?}");
-    // Both settlement outcomes keep the bold text.
+    // Accepting settles both text revisions and the two surviving rPrChange
+    // records while keeping the bold text; rejecting settles both text
+    // revisions and the two surviving rPrChange records.
     let mut accepted = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
     let para = paragraph_with(&mut accepted, "final");
     assert_eq!(
         nebu_docx::revise::settle(&mut accepted, true, None).unwrap(),
-        2
+        4
     );
     assert_eq!(text_of(&mut accepted, para), "bold final");
     assert!(accepted.views().unwrap().paragraphs().iter().any(|p| p.node == para && p.content.iter().any(|item| matches!(item, nebu_docx::Inline::Text { toggles, .. } if toggles.has(nebu_docx::Toggle::Bold)))));
@@ -864,7 +866,7 @@ fn tracks_a_replacement_over_its_own_property_change() {
     let para = paragraph_with(&mut rejected, "final");
     assert_eq!(
         nebu_docx::revise::settle(&mut rejected, false, None).unwrap(),
-        2
+        4
     );
     assert_eq!(text_of(&mut rejected, para), "bold draft");
 }
@@ -1130,7 +1132,7 @@ fn settle_leaves_moves_and_property_marks() {
         replace_in_paragraph(&mut doc, para, "draft", "final", Some(&rev)).unwrap(),
         1
     );
-    assert_eq!(nebu_docx::revise::settle(&mut doc, true, None).unwrap(), 2);
+    assert_eq!(nebu_docx::revise::settle(&mut doc, true, None).unwrap(), 3);
     assert_eq!(text_of(&mut doc, para), "M final here");
     let kinds: Vec<_> = doc
         .views()
@@ -1140,8 +1142,7 @@ fn settle_leaves_moves_and_property_marks() {
         .map(|r| r.kind)
         .collect();
     assert!(kinds.contains(&RevisionKind::MoveTo), "{kinds:?}");
-    assert!(kinds.contains(&RevisionKind::Formatting), "{kinds:?}");
-    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    assert_eq!(kinds.len(), 1, "{kinds:?}");
 }
 
 /// A move pair between two paragraphs, with range markers: the source

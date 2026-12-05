@@ -16,6 +16,8 @@
 //! sequence are renumbered, so the document reads right without Word.
 
 mod build;
+pub mod compare;
+mod compare_pkg;
 mod fields;
 mod ids;
 pub(crate) mod media;

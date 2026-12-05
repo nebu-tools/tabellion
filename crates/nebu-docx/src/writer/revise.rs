@@ -1501,17 +1501,19 @@ fn set_revision(tree: &mut Tree, node: NodeId, rev: &Track, ids: &mut Ids) -> Re
 /// Accepts or rejects tracked revisions and reports how many records
 /// settled.
 ///
-/// Every story is walked: insertions, deletions and moves of text that
-/// belong to `author` — or to anyone, when no author is given — are
-/// accepted or rejected. Accepting unwraps an insertion and removes a
-/// deletion; rejecting removes an insertion and unwraps a deletion,
-/// turning deleted text back into text. Accepting a move keeps the
-/// destination text and removes the source; rejecting keeps the source
-/// and removes the destination, with the range markers going either
-/// way. Moves pair by range name, as Word writes them: each side is a
-/// start/end marker pair sharing an id, and the records sit inside the
-/// ranges. A move without a complete paired range stays, as do property
-/// marks and records in properties, such as paragraph-mark revisions.
+/// Every story is walked: insertions, deletions, moves of text, row/cell/paragraph
+/// marks, and property-change records (`rPrChange`, `pPrChange`, `sectPrChange`,
+/// `tblPrChange`, `tblPrExChange`, `trPrChange`, `tcPrChange`, `tblGridChange`,
+/// `numberingChange`) that belong to `author` — or to anyone, when no author is
+/// given — are accepted or rejected. Accepting unwraps an insertion, removes a
+/// deletion, and removes property-change records while keeping the new properties;
+/// rejecting removes an insertion, unwraps a deletion (turning deleted text back
+/// into text), and restores the previous properties from property-change records.
+/// Accepting a move keeps the destination text and removes the source; rejecting
+/// keeps the source and removes the destination, with the range markers going
+/// either way. Moves pair by range name, as Word writes them: each side is a
+/// start/end marker pair sharing an id, and the records sit inside the ranges.
+/// A move without a complete paired range stays.
 /// A record inside another settles with the outer one first: dropping
 /// the outer record drops what it holds.
 pub fn settle(doc: &mut Document, accept: bool, author: Option<&str>) -> Result<usize, Error> {
@@ -1525,6 +1527,7 @@ pub fn settle(doc: &mut Document, accept: bool, author: Option<&str>) -> Result<
             settle_node(tree, root, kid, accept, author, &mut settled)?;
         }
         settle_marks(tree, root, accept, author, &mut settled)?;
+        settle_property_changes(tree, root, accept, author, &mut settled)?;
     }
     Ok(settled)
 }
@@ -1658,8 +1661,24 @@ fn settle_marks(
                     Some(par) => tree.is(par, Some(W), "body")?,
                     None => false,
                 };
-                if held.is_empty() && (in_body || others > 0) {
+                let has_content = held.iter().any(|&c| {
+                    !tree.name(c).ok().flatten().is_some_and(|n| {
+                        n.namespace == Some(W)
+                            && matches!(
+                                n.local,
+                                "bookmarkStart"
+                                    | "bookmarkEnd"
+                                    | "commentRangeStart"
+                                    | "commentRangeEnd"
+                                    | "proofErr"
+                                    | "permStart"
+                                    | "permEnd"
+                            )
+                    })
+                });
+                if !has_content && (in_body || others > 0) {
                     tree.detach(p)?;
+                    drop_emptied(tree, parent)?;
                 }
             }
         }
@@ -1910,6 +1929,134 @@ fn delete_paragraph(tree: &mut Tree, p: NodeId, rev: &Track, ids: &mut Ids) -> R
     Ok(())
 }
 
+/// Settles property-change revision records (`rPrChange`, `pPrChange`,
+/// `sectPrChange`, `tblPrChange`, `tblPrExChange`, `trPrChange`, `tcPrChange`,
+/// `tblGridChange`, `numberingChange`) in a story tree.
+///
+/// Accepting removes the `*Change` record and keeps the current properties.
+/// Rejecting restores the previous properties carried inside the `*Change`
+/// record and removes the record.
+fn settle_property_changes(
+    tree: &mut Tree,
+    root: NodeId,
+    accept: bool,
+    author: Option<&str>,
+    settled: &mut usize,
+) -> Result<(), Error> {
+    let mut changes: Vec<NodeId> = tree
+        .descendants(root)?
+        .filter(|&n| {
+            tree.name(n).ok().flatten().is_some_and(|name| {
+                name.namespace == Some(W)
+                    && matches!(
+                        name.local,
+                        "rPrChange"
+                            | "pPrChange"
+                            | "sectPrChange"
+                            | "tblPrChange"
+                            | "tblPrExChange"
+                            | "trPrChange"
+                            | "tcPrChange"
+                            | "tblGridChange"
+                            | "numberingChange"
+                    )
+            })
+        })
+        .collect();
+    // Settle inner changes (e.g. `pPr/rPr/rPrChange` and `pPr/sectPr/sectPrChange`)
+    // before outer changes (`pPr/pPrChange`).
+    changes.reverse();
+
+    for change in changes {
+        if !attached(tree, root, change)? {
+            continue;
+        }
+        let Some(cname) = tree.name(change)? else {
+            continue;
+        };
+        let local = cname.local;
+        if local == "tblGridChange" {
+            if author.is_some() {
+                continue;
+            }
+        } else if let Some(want) = author
+            && revision_author(tree, change)?.as_deref() != Some(want)
+        {
+            continue;
+        }
+
+        if local == "numberingChange" {
+            tree.detach(change)?;
+            *settled += 1;
+            continue;
+        }
+
+        let Some(parent) = tree.parent(change)? else {
+            continue;
+        };
+        let (expected_parent, inner_name, keep_locals, drop_if_empty): (&str, &str, &[&str], bool) =
+            match local {
+                "rPrChange" => ("rPr", "rPr", &["ins", "del", "moveFrom", "moveTo"], true),
+                "pPrChange" => ("pPr", "pPr", &["rPr", "sectPr"], true),
+                "sectPrChange" => (
+                    "sectPr",
+                    "sectPr",
+                    &["headerReference", "footerReference"],
+                    false,
+                ),
+                "tblPrChange" => ("tblPr", "tblPr", &[], false),
+                "tblPrExChange" => ("tblPrEx", "tblPrEx", &[], false),
+                "trPrChange" => ("trPr", "trPr", &["ins", "del"], false),
+                "tcPrChange" => ("tcPr", "tcPr", &["cellIns", "cellDel", "cellMerge"], false),
+                "tblGridChange" => ("tblGrid", "tblGrid", &[], false),
+                _ => continue,
+            };
+        if !tree.is(parent, Some(W), expected_parent)? {
+            continue;
+        }
+
+        if !accept {
+            let keep_at_start = matches!(local, "rPrChange" | "sectPrChange");
+            let existing: Vec<NodeId> = tree.elements(parent)?.collect();
+            let mut to_detach = Vec::new();
+            let mut first_trailing_keep: Option<NodeId> = None;
+            for c in existing {
+                if c == change {
+                    continue;
+                }
+                let is_kept = tree
+                    .name(c)?
+                    .is_some_and(|n| n.namespace == Some(W) && keep_locals.contains(&n.local));
+                if is_kept {
+                    if !keep_at_start && first_trailing_keep.is_none() {
+                        first_trailing_keep = Some(c);
+                    }
+                } else {
+                    to_detach.push(c);
+                }
+            }
+            for c in to_detach {
+                tree.detach(c)?;
+            }
+            if let Some(inner) = tree.child(change, Some(W), inner_name)? {
+                let restored: Vec<NodeId> = tree.elements(inner)?.collect();
+                let anchor = first_trailing_keep.unwrap_or(change);
+                for c in restored {
+                    tree.insert_before(anchor, c)?;
+                }
+            }
+        }
+
+        tree.detach(change)?;
+        *settled += 1;
+
+        if drop_if_empty && tree.elements(parent)?.next().is_none() {
+            tree.detach(parent)?;
+        }
+    }
+    Ok(())
+}
+
 /// Settles one node and, when it survives unwrapped, what it holds.
 /// Nodes detached by an earlier settlement in the same walk — reached
 /// through a child list collected before they moved — are left alone.
@@ -1986,6 +2133,16 @@ fn settle_node(
 /// another author inserted removes the insertion with it, as in Word.
 fn drop_emptied(tree: &mut Tree, mut node: Option<NodeId>) -> Result<(), Error> {
     while let Some(n) = node {
+        if tree.is(n, Some(W), "sdtContent")? && tree.elements(n)?.next().is_none() {
+            let parent = tree.parent(n)?;
+            if let Some(sdt) = parent
+                && tree.is(sdt, Some(W), "sdt")?
+            {
+                node = tree.parent(sdt)?;
+                tree.detach(sdt)?;
+                continue;
+            }
+        }
         let empty_container = (["hyperlink", "fldSimple", "smartTag", "ins", "del"]
             .iter()
             .any(|l| tree.is(n, Some(W), l).unwrap_or(false))
