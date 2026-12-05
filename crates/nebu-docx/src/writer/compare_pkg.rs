@@ -237,6 +237,71 @@ struct PendingRel {
     target: String,
 }
 
+/// Toggle properties in WordprocessingML (`EG_RPrBase`, ECMA-376 §17.7.3).
+/// Within style definitions, an enabled value (`val` absent / `"1"` / `"true"`)
+/// XOR-toggles the inherited boolean value, while `"0"` / `"false"` explicitly
+/// turns the property off.
+const TOGGLE_RPR_PROPS: &[&str] = &[
+    "b",
+    "bCs",
+    "caps",
+    "emboss",
+    "i",
+    "iCs",
+    "imprint",
+    "outline",
+    "shadow",
+    "smallCaps",
+    "strike",
+    "vanish",
+];
+
+/// Boolean `CT_OnOff` run properties in `EG_RPrBase`.
+const ONOFF_RPR_PROPS: &[&str] = &[
+    "b",
+    "bCs",
+    "i",
+    "iCs",
+    "caps",
+    "smallCaps",
+    "strike",
+    "dstrike",
+    "outline",
+    "shadow",
+    "emboss",
+    "imprint",
+    "noProof",
+    "snapToGrid",
+    "vanish",
+    "webHidden",
+    "rtl",
+    "cs",
+    "specVanish",
+    "oMath",
+];
+
+/// Boolean `CT_OnOff` paragraph properties in `CT_PPrBase`.
+const ONOFF_PPR_PROPS: &[&str] = &[
+    "keepNext",
+    "keepLines",
+    "pageBreakBefore",
+    "widowControl",
+    "suppressLineNumbers",
+    "suppressAutoHyphens",
+    "kinsoku",
+    "wordWrap",
+    "overflowPunct",
+    "topLinePunct",
+    "autoSpaceDE",
+    "autoSpaceDN",
+    "bidi",
+    "adjustRightInd",
+    "snapToGrid",
+    "contextualSpacing",
+    "mirrorIndents",
+    "suppressOverlap",
+];
+
 /// Resolved property entry from `word/styles.xml`: canonical equality key plus
 /// serialized XML fragment (using standard `w:` prefix) to splice into a
 /// `*PrChange` snapshot when needed.
@@ -245,6 +310,85 @@ pub(super) struct StyleProp {
     pub local: String,
     pub canon: String,
     pub xml: String,
+    pub on_off: Option<bool>,
+}
+
+fn on_off_prop(local: &str, val: bool) -> StyleProp {
+    StyleProp {
+        local: local.to_string(),
+        canon: if val {
+            "onoff:1".to_string()
+        } else {
+            "onoff:0".to_string()
+        },
+        xml: if val {
+            format!("<w:{local}/>")
+        } else {
+            format!("<w:{local} w:val=\"0\"/>")
+        },
+        on_off: Some(val),
+    }
+}
+
+fn parse_on_off_val(tree: &Tree, node: NodeId) -> Result<bool, Error> {
+    match tree.attribute(node, Some(W), "val")? {
+        None => Ok(true),
+        Some(v) => {
+            Ok(!(v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off")))
+        }
+    }
+}
+
+/// Returns an explicit direct property XML fragment that cancels/resets an
+/// inherited property when `old` had no effective value (default/off) and `new`
+/// added an inherited property in `docDefaults` or a style.
+fn cancel_inherited_prop(local: &str, is_ppr: bool) -> Option<StyleProp> {
+    if is_ppr {
+        if ONOFF_PPR_PROPS.contains(&local) {
+            return Some(on_off_prop(local, false));
+        }
+        let xml = match local {
+            "jc" => "<w:jc w:val=\"left\"/>",
+            "spacing" => "<w:spacing w:before=\"0\" w:after=\"0\"/>",
+            "ind" => "<w:ind w:left=\"0\" w:right=\"0\" w:firstLine=\"0\"/>",
+            "shd" => "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\"/>",
+            "outlineLvl" => "<w:outlineLvl w:val=\"9\"/>",
+            "numPr" => "<w:numPr><w:numId w:val=\"0\"/></w:numPr>",
+            _ => return None,
+        };
+        return Some(StyleProp {
+            local: local.to_string(),
+            canon: format!("cancel:{local}"),
+            xml: xml.to_string(),
+            on_off: None,
+        });
+    }
+    if ONOFF_RPR_PROPS.contains(&local) {
+        return Some(on_off_prop(local, false));
+    }
+    let xml = match local {
+        "u" => "<w:u w:val=\"none\"/>",
+        "color" => "<w:color w:val=\"auto\"/>",
+        "highlight" => "<w:highlight w:val=\"none\"/>",
+        "vertAlign" => "<w:vertAlign w:val=\"baseline\"/>",
+        "em" => "<w:em w:val=\"none\"/>",
+        "effect" => "<w:effect w:val=\"none\"/>",
+        "spacing" => "<w:spacing w:val=\"0\"/>",
+        "position" => "<w:position w:val=\"0\"/>",
+        "w" => "<w:w w:val=\"100\"/>",
+        "kern" => "<w:kern w:val=\"0\"/>",
+        "sz" => "<w:sz w:val=\"20\"/>",
+        "szCs" => "<w:szCs w:val=\"20\"/>",
+        "shd" => "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\"/>",
+        "bdr" => "<w:bdr w:val=\"none\"/>",
+        _ => return None,
+    };
+    Some(StyleProp {
+        local: local.to_string(),
+        canon: format!("cancel:{local}"),
+        xml: xml.to_string(),
+        on_off: None,
+    })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -370,10 +514,14 @@ impl StyleCatalog {
                 }
             }
         }
+        // Normalize: boolean on/off properties whose effective state is false
+        // are equivalent to absent.
+        map.retain(|_, p| p.on_off != Some(false));
         map
     }
 
-    /// Effective run properties inherited from `docDefaults`, `pStyle`, and `rStyle`.
+    /// Effective run properties inherited from `docDefaults`, `pStyle`, and `rStyle`,
+    /// honoring WordprocessingML toggle-property semantics (ECMA-376 §17.7.3).
     pub(super) fn effective_rpr(
         &self,
         pstyle: Option<&str>,
@@ -383,24 +531,39 @@ impl StyleCatalog {
         for p in &self.doc_default_rpr {
             map.insert(p.local.clone(), p.clone());
         }
+        let apply_style_rpr = |map: &mut HashMap<String, StyleProp>, props: &[StyleProp]| {
+            for p in props {
+                if TOGGLE_RPR_PROPS.contains(&p.local.as_str()) {
+                    let val = p.on_off.unwrap_or(true);
+                    let next = if !val {
+                        false
+                    } else {
+                        let prev = map.get(&p.local).and_then(|x| x.on_off).unwrap_or(false);
+                        !prev
+                    };
+                    map.insert(p.local.clone(), on_off_prop(&p.local, next));
+                } else {
+                    map.insert(p.local.clone(), p.clone());
+                }
+            }
+        };
         let psid = pstyle.or(self.default_para_style.as_deref());
         if let Some(id) = psid {
             for def in self.resolve_chain(id) {
-                for p in &def.rpr {
-                    map.insert(p.local.clone(), p.clone());
-                }
+                apply_style_rpr(&mut map, &def.rpr);
             }
         }
         let rsid = rstyle.or(self.default_run_style.as_deref());
         if let Some(id) = rsid {
             for def in self.resolve_chain(id) {
                 if def.kind == "character" || def.is_default {
-                    for p in &def.rpr {
-                        map.insert(p.local.clone(), p.clone());
-                    }
+                    apply_style_rpr(&mut map, &def.rpr);
                 }
             }
         }
+        // Normalize: boolean on/off properties whose effective state is false
+        // (including toggled-off properties) are equivalent to absent.
+        map.retain(|_, p| p.on_off != Some(false));
         map
     }
 }
@@ -421,12 +584,23 @@ fn collect_style_props(tree: &Tree, pr: NodeId, is_ppr: bool) -> Result<Vec<Styl
         {
             continue;
         }
+        let is_on_off = if is_ppr {
+            ONOFF_PPR_PROPS.contains(&name.local)
+        } else {
+            ONOFF_RPR_PROPS.contains(&name.local)
+        };
+        if is_on_off {
+            let val = parse_on_off_val(tree, c)?;
+            out.push(on_off_prop(name.local, val));
+            continue;
+        }
         let xml = serialize_w_element(tree, c)?;
         let canon = canonical_w_string(tree, c)?;
         out.push(StyleProp {
             local: name.local.to_string(),
             canon,
             xml,
+            on_off: None,
         });
     }
     Ok(out)
@@ -526,6 +700,13 @@ fn canonical_w_string(tree: &Tree, node: NodeId) -> Result<String, Error> {
     Ok(s)
 }
 
+#[derive(Debug, Clone)]
+struct StyleRaw {
+    canon: String,
+    deps: Vec<String>,
+    num_ids: Vec<String>,
+}
+
 pub(super) struct PkgBridge {
     pub old_rels: HashMap<String, RelInfo>,
     pub new_rels: HashMap<String, RelInfo>,
@@ -542,18 +723,21 @@ pub(super) struct PkgBridge {
     new_styles_part: Option<String>,
     pub old_style_catalog: StyleCatalog,
     pub new_style_catalog: StyleCatalog,
-    old_style_ids: HashSet<String>,
-    new_style_ids: HashSet<String>,
-    queued_styles: HashSet<String>,
-    pending_style_ids: Vec<String>,
+    old_style_raw: HashMap<String, StyleRaw>,
+    new_style_raw: HashMap<String, StyleRaw>,
+    used_style_ids: HashSet<String>,
+    style_id_map: HashMap<String, String>,
+    pending_styles: Vec<(String, String)>,
 
     // Numbering
     old_num_part: Option<String>,
     new_num_part: Option<String>,
-    old_num_ids: HashSet<String>,
-    new_num_ids: HashSet<String>,
-    queued_nums: HashSet<String>,
-    pending_num_ids: Vec<String>,
+    old_num_defs: HashMap<String, String>,
+    new_num_defs: HashMap<String, String>,
+    used_num_ids: HashSet<String>,
+    next_num_id: i64,
+    num_id_map: HashMap<String, String>,
+    pending_nums: Vec<(String, String)>,
 
     // Footnotes, endnotes, comments
     old_footnotes_part: Option<String>,
@@ -580,10 +764,11 @@ pub(super) struct PkgBridge {
     comment_map: HashMap<String, String>,
     pending_comments: Vec<(String, String)>,
 
-    // Bookmarks
+    // Bookmarks (story-wide pre-mapping from old bookmark IDs to output IDs)
     used_bookmark_ids: HashSet<String>,
     used_bookmark_names: HashSet<String>,
     bookmark_id_map: HashMap<String, String>,
+    bookmark_name_map: HashMap<String, String>,
 }
 
 impl PkgBridge {
@@ -592,12 +777,40 @@ impl PkgBridge {
         new_doc: &mut Document,
         old_main: &str,
         new_main: &str,
+        ids: &mut Ids,
     ) -> Result<Self, Error> {
         let old_rels = collect_rels(old_doc, old_main)?;
         let new_rels = collect_rels(new_doc, new_main)?;
         let next_rid = new_doc.next_relationship_id(new_main)?;
         let used_rids: HashSet<String> = new_rels.keys().cloned().collect();
         let used_parts: HashSet<String> = new_doc.parts().map(|p| p.to_ascii_lowercase()).collect();
+
+        // Numbering first so style canonicalization can fingerprint `w:numId`.
+        let old_num_part = find_rel_part(&old_rels, NUMBERING_REL);
+        let new_num_part = find_rel_part(&new_rels, NUMBERING_REL);
+        let old_num_bytes = old_num_part
+            .as_deref()
+            .and_then(|p| old_doc.read_part(p).ok());
+        let new_num_bytes = new_num_part
+            .as_deref()
+            .and_then(|p| new_doc.read_part(p).ok());
+        let nums_differ = old_num_bytes != new_num_bytes;
+        let (old_num_defs, new_num_defs) = if nums_differ {
+            (
+                collect_num_defs(old_doc, old_num_part.as_deref())?,
+                collect_num_defs(new_doc, new_num_part.as_deref())?,
+            )
+        } else {
+            (HashMap::new(), HashMap::new())
+        };
+        let used_num_ids: HashSet<String> = new_num_defs.keys().cloned().collect();
+        let next_num_id = new_num_defs
+            .keys()
+            .filter_map(|k| k.parse::<i64>().ok())
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+            .max(1);
 
         let old_styles_part = find_rel_part(&old_rels, STYLES_REL);
         let new_styles_part = find_rel_part(&new_rels, STYLES_REL);
@@ -607,43 +820,25 @@ impl PkgBridge {
         let new_styles_bytes = new_styles_part
             .as_deref()
             .and_then(|p| new_doc.read_part(p).ok());
-        let styles_differ = old_styles_bytes != new_styles_bytes;
+        let styles_differ = old_styles_bytes != new_styles_bytes || nums_differ;
 
-        let (old_style_catalog, new_style_catalog) = if styles_differ {
+        let (old_style_catalog, new_style_catalog, old_style_raw, new_style_raw) = if styles_differ
+        {
             (
                 StyleCatalog::from_doc(old_doc, old_styles_part.as_deref())?,
                 StyleCatalog::from_doc(new_doc, new_styles_part.as_deref())?,
+                collect_style_raw(old_doc, old_styles_part.as_deref(), &old_num_defs)?,
+                collect_style_raw(new_doc, new_styles_part.as_deref(), &new_num_defs)?,
             )
         } else {
-            (StyleCatalog::default(), StyleCatalog::default())
-        };
-        let old_style_ids = if styles_differ {
-            old_style_catalog.styles.keys().cloned().collect()
-        } else {
-            HashSet::new()
-        };
-        let new_style_ids = if styles_differ {
-            new_style_catalog.styles.keys().cloned().collect()
-        } else {
-            HashSet::new()
-        };
-
-        let old_num_part = find_rel_part(&old_rels, NUMBERING_REL);
-        let new_num_part = find_rel_part(&new_rels, NUMBERING_REL);
-        let old_num_bytes = old_num_part
-            .as_deref()
-            .and_then(|p| old_doc.read_part(p).ok());
-        let new_num_bytes = new_num_part
-            .as_deref()
-            .and_then(|p| new_doc.read_part(p).ok());
-        let (old_num_ids, new_num_ids) = if old_num_bytes != new_num_bytes {
             (
-                collect_num_ids(old_doc, old_num_part.as_deref())?,
-                collect_num_ids(new_doc, new_num_part.as_deref())?,
+                StyleCatalog::default(),
+                StyleCatalog::default(),
+                HashMap::new(),
+                HashMap::new(),
             )
-        } else {
-            (HashSet::new(), HashSet::new())
         };
+        let used_style_ids: HashSet<String> = new_style_raw.keys().cloned().collect();
 
         let old_footnotes_part = find_rel_part(&old_rels, FOOTNOTES_REL);
         let new_footnotes_part = find_rel_part(&new_rels, FOOTNOTES_REL);
@@ -675,7 +870,8 @@ impl PkgBridge {
             "comment",
         )?;
 
-        let (used_bookmark_ids, used_bookmark_names) = collect_bookmarks(new_doc, new_main)?;
+        let (used_bookmark_ids, used_bookmark_names, bookmark_id_map, bookmark_name_map) =
+            premap_bookmarks(old_doc, new_doc, old_main, new_main, ids)?;
 
         Ok(Self {
             old_rels,
@@ -691,16 +887,19 @@ impl PkgBridge {
             new_styles_part,
             old_style_catalog,
             new_style_catalog,
-            old_style_ids,
-            new_style_ids,
-            queued_styles: HashSet::new(),
-            pending_style_ids: Vec::new(),
+            old_style_raw,
+            new_style_raw,
+            used_style_ids,
+            style_id_map: HashMap::new(),
+            pending_styles: Vec::new(),
             old_num_part,
             new_num_part,
-            old_num_ids,
-            new_num_ids,
-            queued_nums: HashSet::new(),
-            pending_num_ids: Vec::new(),
+            old_num_defs,
+            new_num_defs,
+            used_num_ids,
+            next_num_id,
+            num_id_map: HashMap::new(),
+            pending_nums: Vec::new(),
             old_footnotes_part,
             new_footnotes_part,
             old_footnotes,
@@ -724,8 +923,68 @@ impl PkgBridge {
             pending_comments: Vec::new(),
             used_bookmark_ids,
             used_bookmark_names,
-            bookmark_id_map: HashMap::new(),
+            bookmark_id_map,
+            bookmark_name_map,
         })
+    }
+
+    /// Canonical fingerprint for a `w:numId` value so numbering-definition-only
+    /// changes are detected in paragraph and style comparisons.
+    pub(super) fn canon_num_value(&self, is_old: bool, num_id: &str) -> String {
+        if num_id == "0" || num_id.is_empty() {
+            return format!("raw:{num_id}");
+        }
+        let map = if is_old {
+            &self.old_num_defs
+        } else {
+            &self.new_num_defs
+        };
+        match map.get(num_id) {
+            Some(def) => format!("num:{def}"),
+            None => format!("raw:{num_id}"),
+        }
+    }
+
+    /// Canonical fingerprint for a footnote reference ID so content-only
+    /// footnote edits are detected.
+    pub(super) fn canon_footnote_value(&self, is_old: bool, id: &str) -> String {
+        let map = if is_old {
+            &self.old_footnotes
+        } else {
+            &self.new_footnotes
+        };
+        match map.get(id) {
+            Some(c) => format!("fn:{c}"),
+            None => format!("raw:{id}"),
+        }
+    }
+
+    /// Canonical fingerprint for an endnote reference ID so content-only
+    /// endnote edits are detected.
+    pub(super) fn canon_endnote_value(&self, is_old: bool, id: &str) -> String {
+        let map = if is_old {
+            &self.old_endnotes
+        } else {
+            &self.new_endnotes
+        };
+        match map.get(id) {
+            Some(c) => format!("en:{c}"),
+            None => format!("raw:{id}"),
+        }
+    }
+
+    /// Canonical fingerprint for a comment reference ID so content-only
+    /// comment edits are detected.
+    pub(super) fn canon_comment_value(&self, is_old: bool, id: &str) -> String {
+        let map = if is_old {
+            &self.old_comments
+        } else {
+            &self.new_comments
+        };
+        match map.get(id) {
+            Some(c) => format!("cm:{c}"),
+            None => format!("raw:{id}"),
+        }
     }
 
     /// Canonical fingerprint for a relationship attribute value (`r:id`,
@@ -893,28 +1152,119 @@ impl PkgBridge {
         }
     }
 
-    pub(super) fn ensure_style(&mut self, style_id: &str) {
-        if !self.styles_differ {
-            return;
+    fn styles_equivalent(&self, style_id: &str, visiting: &mut HashSet<String>) -> bool {
+        if !visiting.insert(style_id.to_string()) {
+            return true;
         }
-        if !self.new_style_ids.contains(style_id)
-            && self.old_style_ids.contains(style_id)
-            && self.queued_styles.insert(style_id.to_string())
-        {
-            self.pending_style_ids.push(style_id.to_string());
+        let (Some(o), Some(n)) = (
+            self.old_style_raw.get(style_id),
+            self.new_style_raw.get(style_id),
+        ) else {
+            return false;
+        };
+        if o.canon != n.canon {
+            return false;
         }
+        for dep in &o.deps {
+            if !self.styles_equivalent(dep, visiting) {
+                return false;
+            }
+        }
+        true
     }
 
-    pub(super) fn ensure_num(&mut self, num_id: &str) {
+    /// Maps an old `styleId` to a compatible `styleId` in `out_doc`.
+    ///
+    /// If `new` already defines the same `styleId` with an identical definition
+    /// (including transitive `basedOn`/`next`/`link` chains and referenced
+    /// numbering), reuses it. Otherwise imports the old definition (under the
+    /// same ID if free, or a fresh `<id>_old<k>` ID on collision) and
+    /// recursively remaps its dependency chain.
+    pub(super) fn map_style_id(&mut self, style_id: &str) -> String {
+        if !self.styles_differ || style_id.is_empty() {
+            return style_id.to_string();
+        }
+        if let Some(mapped) = self.style_id_map.get(style_id) {
+            return mapped.clone();
+        }
+        if !self.old_style_raw.contains_key(style_id) {
+            return style_id.to_string();
+        }
+        if self.styles_equivalent(style_id, &mut HashSet::new()) {
+            self.style_id_map
+                .insert(style_id.to_string(), style_id.to_string());
+            return style_id.to_string();
+        }
+        let target_id = if self.used_style_ids.insert(style_id.to_string()) {
+            style_id.to_string()
+        } else {
+            let mut k = 1u32;
+            loop {
+                let cand = format!("{style_id}_old{k}");
+                if self.used_style_ids.insert(cand.clone()) {
+                    break cand;
+                }
+                k += 1;
+            }
+        };
+        // Insert before recursing so cycles (e.g. mutual `link`) terminate.
+        self.style_id_map
+            .insert(style_id.to_string(), target_id.clone());
+        self.pending_styles
+            .push((style_id.to_string(), target_id.clone()));
+
+        let (deps, num_ids) = match self.old_style_raw.get(style_id) {
+            Some(raw) => (raw.deps.clone(), raw.num_ids.clone()),
+            None => (Vec::new(), Vec::new()),
+        };
+        for dep in deps {
+            self.map_style_id(&dep);
+        }
+        for nid in num_ids {
+            self.map_num_id(&nid);
+        }
+        target_id
+    }
+
+    /// Maps an old `w:numId` to a compatible `numId` in `out_doc`.
+    ///
+    /// If `new` defines the same `numId` with an identical effective numbering
+    /// definition, reuses it. Otherwise imports the old definition under the
+    /// same ID (if free) or a newly allocated unique `numId`.
+    pub(super) fn map_num_id(&mut self, num_id: &str) -> String {
         if num_id == "0" || num_id.is_empty() {
-            return;
+            return num_id.to_string();
         }
-        if !self.new_num_ids.contains(num_id)
-            && self.old_num_ids.contains(num_id)
-            && self.queued_nums.insert(num_id.to_string())
-        {
-            self.pending_num_ids.push(num_id.to_string());
+        if let Some(mapped) = self.num_id_map.get(num_id) {
+            return mapped.clone();
         }
+        let Some(old_def) = self.old_num_defs.get(num_id) else {
+            return num_id.to_string();
+        };
+        if self.new_num_defs.get(num_id) == Some(old_def) {
+            self.num_id_map
+                .insert(num_id.to_string(), num_id.to_string());
+            return num_id.to_string();
+        }
+        let target_id = if self.used_num_ids.insert(num_id.to_string()) {
+            if let Ok(v) = num_id.parse::<i64>() {
+                self.next_num_id = self.next_num_id.max(v.saturating_add(1));
+            }
+            num_id.to_string()
+        } else {
+            loop {
+                let cand = self.next_num_id.to_string();
+                self.next_num_id += 1;
+                if self.used_num_ids.insert(cand.clone()) {
+                    break cand;
+                }
+            }
+        };
+        self.num_id_map
+            .insert(num_id.to_string(), target_id.clone());
+        self.pending_nums
+            .push((num_id.to_string(), target_id.clone()));
+        target_id
     }
 
     pub(super) fn map_footnote_id(&mut self, old_id: &str) -> String {
@@ -1001,9 +1351,15 @@ impl PkgBridge {
         old_name: Option<&str>,
         ids: &mut Ids,
     ) -> (String, Option<String>) {
-        let new_id = if let Some(existing) = self.bookmark_id_map.get(old_id) {
-            existing.clone()
-        } else if !old_id.is_empty() && self.used_bookmark_ids.insert(old_id.to_string()) {
+        if let Some(existing) = self.bookmark_id_map.get(old_id) {
+            let mapped_name = self
+                .bookmark_name_map
+                .get(old_id)
+                .cloned()
+                .or_else(|| old_name.map(str::to_string));
+            return (existing.clone(), mapped_name);
+        }
+        let new_id = if !old_id.is_empty() && self.used_bookmark_ids.insert(old_id.to_string()) {
             self.bookmark_id_map
                 .insert(old_id.to_string(), old_id.to_string());
             old_id.to_string()
@@ -1015,24 +1371,31 @@ impl PkgBridge {
             fresh
         };
         let new_name = old_name.map(|name| {
-            if self.used_bookmark_names.insert(name.to_string()) {
+            let mapped = if self.used_bookmark_names.insert(name.to_string()) {
                 name.to_string()
             } else {
                 let mut k = 1u32;
                 loop {
                     let cand = format!("{name}_old{k}");
                     if self.used_bookmark_names.insert(cand.clone()) {
-                        return cand;
+                        break cand;
                     }
                     k += 1;
                 }
-            }
+            };
+            self.bookmark_name_map
+                .insert(old_id.to_string(), mapped.clone());
+            mapped
         });
         (new_id, new_name)
     }
 
     pub(super) fn map_bookmark_end(&self, old_id: &str) -> Option<String> {
         self.bookmark_id_map.get(old_id).cloned()
+    }
+
+    pub(super) fn mapped_bookmark_id(&self, old_id: &str) -> Option<&str> {
+        self.bookmark_id_map.get(old_id).map(String::as_str)
     }
 
     /// Computes old-style paragraph properties that differ from `new` and are
@@ -1062,10 +1425,12 @@ impl PkgBridge {
             let nv = new_eff.get(k);
             if ov.map(|p| &p.canon) != nv.map(|p| &p.canon) {
                 changed = true;
-                if !old_direct_locals.contains(k)
-                    && let Some(op) = ov
-                {
-                    restore.push(op.clone());
+                if !old_direct_locals.contains(k) {
+                    if let Some(op) = ov {
+                        restore.push(op.clone());
+                    } else if let Some(cancel) = cancel_inherited_prop(k, true) {
+                        restore.push(cancel);
+                    }
                 }
             }
         }
@@ -1107,10 +1472,12 @@ impl PkgBridge {
             let nv = new_eff.get(k);
             if ov.map(|p| &p.canon) != nv.map(|p| &p.canon) {
                 changed = true;
-                if !old_direct_locals.contains(k)
-                    && let Some(op) = ov
-                {
-                    restore.push(op.clone());
+                if !old_direct_locals.contains(k) {
+                    if let Some(op) = ov {
+                        restore.push(op.clone());
+                    } else if let Some(cancel) = cancel_inherited_prop(k, false) {
+                        restore.push(cancel);
+                    }
                 }
             }
         }
@@ -1123,17 +1490,17 @@ impl PkgBridge {
         (changed, restore)
     }
 
-    /// Applies all queued package imports (parts, relationships, styles,
-    /// numbering, footnotes, endnotes, comments) to `out_doc`.
+    /// Applies all queued package imports (parts, relationships, notes,
+    /// comments, styles, numbering) to `out_doc`.
     pub(super) fn apply_pending(
         &mut self,
         old_doc: &mut Document,
         out_doc: &mut Document,
         new_main: &str,
     ) -> Result<(), Error> {
-        for p in &self.pending_parts {
-            let bytes = old_doc.read_part(&p.old_part)?;
-            out_doc.add_part(&p.new_part, &p.content_type, bytes)?;
+        let pending_parts = std::mem::take(&mut self.pending_parts);
+        for p in &pending_parts {
+            self.copy_part_with_rels(old_doc, out_doc, &p.old_part, &p.new_part, &p.content_type)?;
         }
         for r in &self.pending_rels {
             let target = if r.external {
@@ -1144,28 +1511,20 @@ impl PkgBridge {
             out_doc.add_relationship_as(new_main, &r.id, &r.kind, target)?;
         }
 
-        if !self.pending_style_ids.is_empty()
-            && let Some(old_sp) = self.old_styles_part.clone()
-        {
-            self.import_pending_styles(old_doc, out_doc, new_main, &old_sp)?;
-        }
-
-        if !self.pending_num_ids.is_empty()
-            && let Some(old_np) = self.old_num_part.clone()
-        {
-            self.import_pending_numbering(old_doc, out_doc, new_main, &old_np)?;
-        }
-
+        // Import notes/comments before styles/numbering so any styles or
+        // numbering referenced inside imported notes are also queued.
         if !self.pending_footnotes.is_empty()
             && let Some(old_fp) = self.old_footnotes_part.clone()
         {
-            import_pending_notes(
+            let pending = self.pending_footnotes.clone();
+            let new_fp = self.new_footnotes_part.clone();
+            self.import_pending_notes(
                 old_doc,
                 out_doc,
                 new_main,
                 &old_fp,
-                self.new_footnotes_part.as_deref(),
-                &self.pending_footnotes,
+                new_fp.as_deref(),
+                &pending,
                 "footnote",
                 "footnotes",
                 "word/footnotes.xml",
@@ -1177,13 +1536,15 @@ impl PkgBridge {
         if !self.pending_endnotes.is_empty()
             && let Some(old_ep) = self.old_endnotes_part.clone()
         {
-            import_pending_notes(
+            let pending = self.pending_endnotes.clone();
+            let new_ep = self.new_endnotes_part.clone();
+            self.import_pending_notes(
                 old_doc,
                 out_doc,
                 new_main,
                 &old_ep,
-                self.new_endnotes_part.as_deref(),
-                &self.pending_endnotes,
+                new_ep.as_deref(),
+                &pending,
                 "endnote",
                 "endnotes",
                 "word/endnotes.xml",
@@ -1195,13 +1556,15 @@ impl PkgBridge {
         if !self.pending_comments.is_empty()
             && let Some(old_cp) = self.old_comments_part.clone()
         {
-            import_pending_notes(
+            let pending = self.pending_comments.clone();
+            let new_cp = self.new_comments_part.clone();
+            self.import_pending_notes(
                 old_doc,
                 out_doc,
                 new_main,
                 &old_cp,
-                self.new_comments_part.as_deref(),
-                &self.pending_comments,
+                new_cp.as_deref(),
+                &pending,
                 "comment",
                 "comments",
                 "word/comments.xml",
@@ -1210,6 +1573,58 @@ impl PkgBridge {
             )?;
         }
 
+        if !self.pending_styles.is_empty()
+            && let Some(old_sp) = self.old_styles_part.clone()
+        {
+            self.import_pending_styles(old_doc, out_doc, new_main, &old_sp)?;
+        }
+
+        if !self.pending_nums.is_empty()
+            && let Some(old_np) = self.old_num_part.clone()
+        {
+            self.import_pending_numbering(old_doc, out_doc, new_main, &old_np)?;
+        }
+
+        Ok(())
+    }
+
+    /// Copies an internal part from `old_doc` into `out_doc`, recursively
+    /// importing any relationships owned by that part (e.g. external links or
+    /// sub-parts).
+    fn copy_part_with_rels(
+        &mut self,
+        old_doc: &mut Document,
+        out_doc: &mut Document,
+        old_part: &str,
+        new_part: &str,
+        content_type: &str,
+    ) -> Result<(), Error> {
+        let bytes = old_doc.read_part(old_part)?;
+        out_doc.add_part(new_part, content_type, bytes)?;
+        let sub_rels = collect_rels(old_doc, old_part)?;
+        for r in sub_rels.values() {
+            if r.external {
+                out_doc.add_relationship_as(
+                    new_part,
+                    &r.id,
+                    &r.kind,
+                    Target::External(&r.target),
+                )?;
+            } else if let Some(sub_old_part) = &r.part {
+                let sub_new_part = self.alloc_part_name(sub_old_part);
+                let sub_ct = r
+                    .content_type
+                    .clone()
+                    .unwrap_or_else(|| "application/octet-stream".to_string());
+                self.copy_part_with_rels(old_doc, out_doc, sub_old_part, &sub_new_part, &sub_ct)?;
+                out_doc.add_relationship_as(
+                    new_part,
+                    &r.id,
+                    &r.kind,
+                    Target::Part(&sub_new_part),
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -1233,54 +1648,66 @@ impl PkgBridge {
             }
         };
 
-        // Expand transitive `basedOn` / `next` / `link` dependencies and collect
-        // any `numId`s referenced by imported styles.
-        let mut to_import = Vec::new();
-        let mut seen: HashSet<String> = self.new_style_ids.clone();
-        let mut stack: Vec<String> = self.pending_style_ids.clone();
-        let old_tree = old_doc.xml(old_styles_part)?;
-        let old_root = old_tree.root_element();
-        let mut old_style_nodes: HashMap<String, NodeId> = HashMap::new();
-        for st in old_tree.elements(old_root)? {
-            if old_tree.is(st, Some(W), "style")?
-                && let Some(sid) = old_tree.attribute(st, Some(W), "styleId")?
-            {
-                old_style_nodes.insert(sid.into_owned(), st);
-            }
-        }
-        let mut extra_nums = Vec::new();
-        while let Some(sid) = stack.pop() {
-            if !seen.insert(sid.clone()) {
-                continue;
-            }
-            let Some(&node) = old_style_nodes.get(&sid) else {
-                continue;
-            };
-            for dep_tag in ["basedOn", "next", "link"] {
-                if let Some(d) = old_tree.child(node, Some(W), dep_tag)?
-                    && let Some(val) = old_tree.attribute(d, Some(W), "val")?
+        let mut frags: Vec<(String, String, String)> = Vec::new();
+        {
+            let old_tree = old_doc.xml(old_styles_part)?;
+            let old_root = old_tree.root_element();
+            let mut old_style_nodes: HashMap<String, NodeId> = HashMap::new();
+            for st in old_tree.elements(old_root)? {
+                if old_tree.is(st, Some(W), "style")?
+                    && let Some(sid) = old_tree.attribute(st, Some(W), "styleId")?
                 {
-                    stack.push(val.into_owned());
+                    old_style_nodes.insert(sid.into_owned(), st);
                 }
             }
-            for n in old_tree.descendants(node)? {
-                if old_tree.is(n, Some(W), "numId")?
-                    && let Some(val) = old_tree.attribute(n, Some(W), "val")?
-                {
-                    extra_nums.push(val.into_owned());
+            for (old_id, target_id) in &self.pending_styles {
+                if let Some(&node) = old_style_nodes.get(old_id) {
+                    frags.push((
+                        old_id.clone(),
+                        target_id.clone(),
+                        serialize_w_element(old_tree, node)?,
+                    ));
                 }
             }
-            to_import.push(serialize_w_element(old_tree, node)?);
-        }
-
-        for nid in extra_nums {
-            self.ensure_num(&nid);
         }
 
         let new_tree = out_doc.xml(&new_styles_part)?;
         let new_root = new_tree.root_element();
-        for xml in to_import {
+        for (old_id, target_id, xml) in frags {
             for node in new_tree.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
+                new_tree.set_attribute(node, Some(W), "w:styleId", &target_id)?;
+                if target_id != old_id {
+                    let _ = new_tree.remove_attribute(node, Some(W), "default");
+                    if let Some(name_el) = new_tree.child(node, Some(W), "name")?
+                        && let Some(old_name) = new_tree.attribute(name_el, Some(W), "val")?
+                    {
+                        let renamed = format!("{old_name} ({target_id})");
+                        new_tree.set_attribute(name_el, Some(W), "w:val", &renamed)?;
+                    }
+                }
+                for dep_tag in ["basedOn", "next", "link"] {
+                    if let Some(d) = new_tree.child(node, Some(W), dep_tag)?
+                        && let Some(val) = new_tree
+                            .attribute(d, Some(W), "val")?
+                            .map(|v| v.into_owned())
+                        && let Some(mapped) = self.style_id_map.get(&val)
+                    {
+                        new_tree.set_attribute(d, Some(W), "w:val", mapped)?;
+                    }
+                }
+                let num_nodes: Vec<NodeId> = new_tree
+                    .descendants(node)?
+                    .filter(|&n| new_tree.is(n, Some(W), "numId").unwrap_or(false))
+                    .collect();
+                for n in num_nodes {
+                    if let Some(val) = new_tree
+                        .attribute(n, Some(W), "val")?
+                        .map(|v| v.into_owned())
+                        && let Some(mapped) = self.num_id_map.get(&val)
+                    {
+                        new_tree.set_attribute(n, Some(W), "w:val", mapped)?;
+                    }
+                }
                 new_tree.append(new_root, node)?;
             }
         }
@@ -1321,13 +1748,13 @@ impl PkgBridge {
                     if let Ok(v) = aid_s.parse::<i64>() {
                         max_abs_id = max_abs_id.max(v);
                     }
-                    existing_abs.insert(aid_s, canonical_w_string(nt, c)?);
+                    existing_abs.insert(aid_s, canonical_abstract_num(nt, c)?);
                 }
             }
         }
 
-        let mut abs_to_add: Vec<String> = Vec::new();
-        let mut num_to_add: Vec<String> = Vec::new();
+        let mut abs_to_add: Vec<(String, String)> = Vec::new();
+        let mut num_to_add: Vec<(String, Option<String>, String)> = Vec::new();
         let mut abs_remap: HashMap<String, String> = HashMap::new();
 
         {
@@ -1347,11 +1774,12 @@ impl PkgBridge {
                 }
             }
 
-            for nid in &self.pending_num_ids {
-                let Some(&num_node) = old_num_nodes.get(nid) else {
+            for (old_nid, target_nid) in &self.pending_nums {
+                let Some(&num_node) = old_num_nodes.get(old_nid) else {
                     continue;
                 };
-                let mut num_xml = serialize_w_element(ot, num_node)?;
+                let num_xml = serialize_w_element(ot, num_node)?;
+                let mut mapped_aid_opt = None;
                 if let Some(abs_ref) = ot.child(num_node, Some(W), "abstractNumId")?
                     && let Some(old_aid) = ot.attribute(abs_ref, Some(W), "val")?
                 {
@@ -1359,42 +1787,37 @@ impl PkgBridge {
                     let mapped_aid = if let Some(m) = abs_remap.get(&old_aid) {
                         m.clone()
                     } else if let Some(&abs_node) = old_abs_nodes.get(&old_aid) {
-                        let old_canon = canonical_w_string(ot, abs_node)?;
+                        let old_canon = canonical_abstract_num(ot, abs_node)?;
                         if existing_abs.get(&old_aid) == Some(&old_canon) {
                             abs_remap.insert(old_aid.clone(), old_aid.clone());
                             old_aid.clone()
                         } else {
                             let target_aid = if !existing_abs.contains_key(&old_aid) {
+                                if let Ok(v) = old_aid.parse::<i64>() {
+                                    max_abs_id = max_abs_id.max(v);
+                                }
                                 old_aid.clone()
                             } else {
-                                max_abs_id += 1;
-                                max_abs_id.to_string()
+                                loop {
+                                    max_abs_id += 1;
+                                    let cand = max_abs_id.to_string();
+                                    if !existing_abs.contains_key(&cand) {
+                                        break cand;
+                                    }
+                                }
                             };
-                            let mut abs_xml = serialize_w_element(ot, abs_node)?;
-                            if target_aid != old_aid {
-                                abs_xml = abs_xml.replacen(
-                                    &format!("w:abstractNumId=\"{old_aid}\""),
-                                    &format!("w:abstractNumId=\"{target_aid}\""),
-                                    1,
-                                );
-                            }
+                            let abs_xml = serialize_w_element(ot, abs_node)?;
                             existing_abs.insert(target_aid.clone(), old_canon);
                             abs_remap.insert(old_aid.clone(), target_aid.clone());
-                            abs_to_add.push(abs_xml);
+                            abs_to_add.push((target_aid.clone(), abs_xml));
                             target_aid
                         }
                     } else {
                         old_aid.clone()
                     };
-                    if mapped_aid != old_aid {
-                        num_xml = num_xml.replacen(
-                            &format!("w:val=\"{old_aid}\""),
-                            &format!("w:val=\"{mapped_aid}\""),
-                            1,
-                        );
-                    }
+                    mapped_aid_opt = Some(mapped_aid);
                 }
-                num_to_add.push(num_xml);
+                num_to_add.push((target_nid.clone(), mapped_aid_opt, num_xml));
             }
         }
 
@@ -1402,16 +1825,23 @@ impl PkgBridge {
         let nr = nt.root_element();
         let first_num = nt.child(nr, Some(W), "num")?;
         let mac_cleanup = nt.child(nr, Some(W), "numIdMacAtCleanup")?;
-        for xml in abs_to_add {
+        for (target_aid, xml) in abs_to_add {
             for node in nt.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
+                nt.set_attribute(node, Some(W), "w:abstractNumId", &target_aid)?;
                 match first_num.or(mac_cleanup) {
                     Some(anchor) => nt.insert_before(anchor, node)?,
                     None => nt.append(nr, node)?,
                 }
             }
         }
-        for xml in num_to_add {
+        for (target_nid, mapped_aid_opt, xml) in num_to_add {
             for node in nt.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
+                nt.set_attribute(node, Some(W), "w:numId", &target_nid)?;
+                if let Some(mapped_aid) = &mapped_aid_opt
+                    && let Some(abs_ref) = nt.child(node, Some(W), "abstractNumId")?
+                {
+                    nt.set_attribute(abs_ref, Some(W), "w:val", mapped_aid)?;
+                }
                 match mac_cleanup {
                     Some(anchor) => nt.insert_before(anchor, node)?,
                     None => nt.append(nr, node)?,
@@ -1420,62 +1850,295 @@ impl PkgBridge {
         }
         Ok(())
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn import_pending_notes(
+        &mut self,
+        old_doc: &mut Document,
+        out_doc: &mut Document,
+        new_main: &str,
+        old_part: &str,
+        new_part_opt: Option<&str>,
+        pending: &[(String, String)],
+        item_local: &str,
+        root_local: &str,
+        default_part: &str,
+        rel_kind: &str,
+        content_type: &str,
+    ) -> Result<(), Error> {
+        let new_part = match new_part_opt {
+            Some(p) => p.to_string(),
+            None => {
+                let empty = format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:{root_local} xmlns:w=\"{W}\" xmlns:r=\"{R_NS}\"/>"
+                );
+                out_doc.add_part(default_part, content_type, empty.into_bytes())?;
+                out_doc.add_relationship(new_main, rel_kind, Target::Part(default_part))?;
+                default_part.to_string()
+            }
+        };
+
+        let old_part_rels = collect_rels(old_doc, old_part)?;
+        let mut new_part_rels = collect_rels(out_doc, &new_part)?;
+        let mut next_rid = out_doc.next_relationship_id(&new_part)?;
+        let mut used_rids: HashSet<String> = new_part_rels.keys().cloned().collect();
+        let mut imported_part_rels: HashMap<String, String> = HashMap::new();
+        let mut pending_part_parts: Vec<PendingPart> = Vec::new();
+        let mut pending_part_rels: Vec<PendingRel> = Vec::new();
+
+        let mut frags: Vec<(String, String)> = Vec::new();
+        {
+            let ot = old_doc.xml(old_part)?;
+            let or = ot.root_element();
+            let mut by_id: HashMap<String, NodeId> = HashMap::new();
+            for c in ot.elements(or)? {
+                if ot.is(c, Some(W), item_local)?
+                    && let Some(id) = ot.attribute(c, Some(W), "id")?
+                {
+                    by_id.insert(id.into_owned(), c);
+                }
+            }
+            for (old_id, new_id) in pending {
+                if let Some(&node) = by_id.get(old_id) {
+                    frags.push((new_id.clone(), serialize_w_element(ot, node)?));
+                }
+            }
+        }
+
+        {
+            let nt = out_doc.xml(&new_part)?;
+            let nr = nt.root_element();
+            for (new_id, xml) in frags {
+                for node in nt.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
+                    nt.set_attribute(node, Some(W), "w:id", &new_id)?;
+                    // Remap any relationships, styles, and numbering inside the
+                    // imported note/comment in the context of `old_part` -> `new_part`.
+                    let all_nodes: Vec<NodeId> =
+                        std::iter::once(node).chain(nt.descendants(node)?).collect();
+                    for n in all_nodes {
+                        let attrs: Vec<(Option<String>, String, String, String)> = nt
+                            .attributes(n)?
+                            .into_iter()
+                            .map(|a| {
+                                let aq = if a.name.prefix.is_empty() {
+                                    if a.name.namespace == Some(R_NS) {
+                                        format!("r:{}", a.name.local)
+                                    } else if a.name.namespace == Some(W) {
+                                        format!("w:{}", a.name.local)
+                                    } else {
+                                        a.name.local.to_string()
+                                    }
+                                } else {
+                                    format!("{}:{}", a.name.prefix, a.name.local)
+                                };
+                                (
+                                    a.name.namespace.map(str::to_string),
+                                    a.name.local.to_string(),
+                                    aq,
+                                    a.value.into_owned(),
+                                )
+                            })
+                            .collect();
+                        let elem_name = nt
+                            .name(n)?
+                            .map(|nm| (nm.namespace.map(str::to_string), nm.local.to_string()));
+                        for (ans, alocal, aqname, aval) in attrs {
+                            if ans.as_deref() == Some(R_NS)
+                                && matches!(alocal.as_str(), "id" | "embed" | "link")
+                                && let Some(mapped) = import_rel_into(
+                                    &aval,
+                                    &old_part_rels,
+                                    &mut new_part_rels,
+                                    &mut imported_part_rels,
+                                    &mut next_rid,
+                                    &mut used_rids,
+                                    &mut self.used_parts,
+                                    &mut pending_part_parts,
+                                    &mut pending_part_rels,
+                                )
+                            {
+                                nt.set_attribute(n, Some(R_NS), &aqname, &mapped)?;
+                            }
+                            if let Some((Some(ens), elocal)) = &elem_name
+                                && ens == W
+                                && ans.as_deref() == Some(W)
+                                && alocal == "val"
+                            {
+                                if matches!(elocal.as_str(), "pStyle" | "rStyle" | "tblStyle") {
+                                    let mapped = self.map_style_id(&aval);
+                                    if mapped != aval {
+                                        nt.set_attribute(n, Some(W), "w:val", &mapped)?;
+                                    }
+                                } else if elocal == "numId" {
+                                    let mapped = self.map_num_id(&aval);
+                                    if mapped != aval {
+                                        nt.set_attribute(n, Some(W), "w:val", &mapped)?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    nt.append(nr, node)?;
+                }
+            }
+        }
+
+        for p in &pending_part_parts {
+            self.copy_part_with_rels(old_doc, out_doc, &p.old_part, &p.new_part, &p.content_type)?;
+        }
+        for r in &pending_part_rels {
+            let target = if r.external {
+                Target::External(&r.target)
+            } else {
+                Target::Part(&r.target)
+            };
+            out_doc.add_relationship_as(&new_part, &r.id, &r.kind, target)?;
+        }
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn import_pending_notes(
-    old_doc: &mut Document,
-    out_doc: &mut Document,
-    new_main: &str,
-    old_part: &str,
-    new_part_opt: Option<&str>,
-    pending: &[(String, String)],
-    item_local: &str,
-    root_local: &str,
-    default_part: &str,
-    rel_kind: &str,
-    content_type: &str,
-) -> Result<(), Error> {
-    let new_part = match new_part_opt {
-        Some(p) => p.to_string(),
-        None => {
-            let empty = format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:{root_local} xmlns:w=\"{W}\"/>"
-            );
-            out_doc.add_part(default_part, content_type, empty.into_bytes())?;
-            out_doc.add_relationship(new_main, rel_kind, Target::Part(default_part))?;
-            default_part.to_string()
+fn import_rel_into(
+    old_rid: &str,
+    old_rels: &HashMap<String, RelInfo>,
+    new_rels: &mut HashMap<String, RelInfo>,
+    imported_rels: &mut HashMap<String, String>,
+    next_rid: &mut u64,
+    used_rids: &mut HashSet<String>,
+    used_parts: &mut HashSet<String>,
+    pending_parts: &mut Vec<PendingPart>,
+    pending_rels: &mut Vec<PendingRel>,
+) -> Option<String> {
+    if let Some(mapped) = imported_rels.get(old_rid) {
+        return Some(mapped.clone());
+    }
+    let old_rel = old_rels.get(old_rid)?.clone();
+
+    let alloc_rid =
+        |preferred: Option<&str>, next_rid: &mut u64, used_rids: &mut HashSet<String>| -> String {
+            if let Some(p) = preferred
+                && !p.is_empty()
+                && !used_rids.contains(p)
+            {
+                used_rids.insert(p.to_string());
+                return p.to_string();
+            }
+            loop {
+                let id = format!("rId{}", *next_rid);
+                *next_rid += 1;
+                if used_rids.insert(id.clone()) {
+                    return id;
+                }
+            }
+        };
+
+    if old_rel.external {
+        if let Some(nr) = new_rels.get(old_rid)
+            && nr.external
+            && nr.kind == old_rel.kind
+            && nr.target == old_rel.target
+        {
+            imported_rels.insert(old_rid.to_string(), old_rid.to_string());
+            return Some(old_rid.to_string());
+        }
+        if let Some(nr) = new_rels
+            .values()
+            .find(|nr| nr.external && nr.kind == old_rel.kind && nr.target == old_rel.target)
+        {
+            let id = nr.id.clone();
+            imported_rels.insert(old_rid.to_string(), id.clone());
+            return Some(id);
+        }
+        let new_id = alloc_rid(Some(old_rid), next_rid, used_rids);
+        pending_rels.push(PendingRel {
+            id: new_id.clone(),
+            kind: old_rel.kind.clone(),
+            external: true,
+            target: old_rel.target.clone(),
+        });
+        new_rels.insert(
+            new_id.clone(),
+            RelInfo {
+                id: new_id.clone(),
+                kind: old_rel.kind,
+                target: old_rel.target,
+                external: true,
+                part: None,
+                content_hash: None,
+                content_type: None,
+            },
+        );
+        imported_rels.insert(old_rid.to_string(), new_id.clone());
+        return Some(new_id);
+    }
+
+    let old_part = old_rel.part.as_ref()?;
+    let old_hash = old_rel.content_hash.as_ref()?;
+    if let Some(nr) = new_rels.get(old_rid)
+        && !nr.external
+        && nr.kind == old_rel.kind
+        && nr.content_hash.as_deref() == Some(old_hash.as_str())
+    {
+        imported_rels.insert(old_rid.to_string(), old_rid.to_string());
+        return Some(old_rid.to_string());
+    }
+    if let Some(nr) = new_rels.values().find(|nr| {
+        !nr.external
+            && nr.kind == old_rel.kind
+            && nr.content_hash.as_deref() == Some(old_hash.as_str())
+    }) {
+        let id = nr.id.clone();
+        imported_rels.insert(old_rid.to_string(), id.clone());
+        return Some(id);
+    }
+
+    let new_part = if used_parts.insert(old_part.to_ascii_lowercase()) {
+        old_part.clone()
+    } else {
+        let (stem, ext) = match old_part.rsplit_once('.') {
+            Some((s, e)) => (s, e),
+            None => (old_part.as_str(), "bin"),
+        };
+        let mut k = 2u32;
+        loop {
+            let cand = format!("{stem}_{k}.{ext}");
+            if used_parts.insert(cand.to_ascii_lowercase()) {
+                break cand;
+            }
+            k += 1;
         }
     };
-
-    let mut frags: Vec<(String, String)> = Vec::new();
-    {
-        let ot = old_doc.xml(old_part)?;
-        let or = ot.root_element();
-        let mut by_id: HashMap<String, NodeId> = HashMap::new();
-        for c in ot.elements(or)? {
-            if ot.is(c, Some(W), item_local)?
-                && let Some(id) = ot.attribute(c, Some(W), "id")?
-            {
-                by_id.insert(id.into_owned(), c);
-            }
-        }
-        for (old_id, new_id) in pending {
-            if let Some(&node) = by_id.get(old_id) {
-                frags.push((new_id.clone(), serialize_w_element(ot, node)?));
-            }
-        }
-    }
-
-    let nt = out_doc.xml(&new_part)?;
-    let nr = nt.root_element();
-    for (new_id, xml) in frags {
-        for node in nt.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
-            nt.set_attribute(node, Some(W), "w:id", &new_id)?;
-            nt.append(nr, node)?;
-        }
-    }
-    Ok(())
+    let content_type = old_rel
+        .content_type
+        .clone()
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+    pending_parts.push(PendingPart {
+        old_part: old_part.clone(),
+        new_part: new_part.clone(),
+        content_type: content_type.clone(),
+    });
+    let new_id = alloc_rid(Some(old_rid), next_rid, used_rids);
+    pending_rels.push(PendingRel {
+        id: new_id.clone(),
+        kind: old_rel.kind.clone(),
+        external: false,
+        target: new_part.clone(),
+    });
+    new_rels.insert(
+        new_id.clone(),
+        RelInfo {
+            id: new_id.clone(),
+            kind: old_rel.kind,
+            target: new_part.clone(),
+            external: false,
+            part: Some(new_part),
+            content_hash: Some(old_hash.clone()),
+            content_type: Some(content_type),
+        },
+    );
+    imported_rels.insert(old_rid.to_string(), new_id.clone());
+    Some(new_id)
 }
 
 fn collect_rels(doc: &mut Document, main: &str) -> Result<HashMap<String, RelInfo>, Error> {
@@ -1511,21 +2174,175 @@ fn find_rel_part(rels: &HashMap<String, RelInfo>, kind: &str) -> Option<String> 
         .and_then(|r| r.part.clone())
 }
 
-fn collect_num_ids(doc: &mut Document, part: Option<&str>) -> Result<HashSet<String>, Error> {
+fn collect_style_raw(
+    doc: &mut Document,
+    part: Option<&str>,
+    num_defs: &HashMap<String, String>,
+) -> Result<HashMap<String, StyleRaw>, Error> {
     let Some(part) = part else {
-        return Ok(HashSet::new());
+        return Ok(HashMap::new());
     };
     let tree = doc.xml(part)?;
     let root = tree.root_element();
-    let mut ids = HashSet::new();
+    let mut map = HashMap::new();
+    for st in tree.elements(root)? {
+        if !tree.is(st, Some(W), "style")? {
+            continue;
+        }
+        let Some(sid) = tree
+            .attribute(st, Some(W), "styleId")?
+            .map(|v| v.into_owned())
+        else {
+            continue;
+        };
+        let mut deps = Vec::new();
+        for dep_tag in ["basedOn", "next", "link"] {
+            if let Some(d) = tree.child(st, Some(W), dep_tag)?
+                && let Some(val) = tree.attribute(d, Some(W), "val")?
+            {
+                deps.push(val.into_owned());
+            }
+        }
+        let mut num_ids = Vec::new();
+        for n in tree.descendants(st)? {
+            if tree.is(n, Some(W), "numId")?
+                && let Some(val) = tree.attribute(n, Some(W), "val")?
+            {
+                num_ids.push(val.into_owned());
+            }
+        }
+        let canon = canonical_style_string(tree, st, num_defs)?;
+        map.insert(
+            sid,
+            StyleRaw {
+                canon,
+                deps,
+                num_ids,
+            },
+        );
+    }
+    Ok(map)
+}
+
+fn canonical_style_string(
+    tree: &Tree,
+    node: NodeId,
+    num_defs: &HashMap<String, String>,
+) -> Result<String, Error> {
+    let Some(name) = tree.name(node)? else {
+        return Ok(String::new());
+    };
+    let is_num_id = name.namespace == Some(W) && name.local == "numId";
+    let mut attrs: Vec<(Option<String>, String, String)> = tree
+        .attributes(node)?
+        .into_iter()
+        .filter(|a| !(a.name.namespace == Some(W) && a.name.local.starts_with("rsid")))
+        .map(|a| {
+            let val = if is_num_id && a.name.namespace == Some(W) && a.name.local == "val" {
+                match num_defs.get(a.value.as_ref()) {
+                    Some(def) => format!("num:{def}"),
+                    None => format!("raw:{}", a.value),
+                }
+            } else {
+                a.value.into_owned()
+            };
+            (
+                a.name.namespace.map(str::to_string),
+                a.name.local.to_string(),
+                val,
+            )
+        })
+        .collect();
+    attrs.sort();
+    let mut s = format!("<{:?}:{}", name.namespace.unwrap_or(""), name.local);
+    for (ns_u, l, v) in attrs {
+        s.push_str(&format!(
+            " {:?}:{}={:?}",
+            ns_u.as_deref().unwrap_or(""),
+            l,
+            v
+        ));
+    }
+    s.push('>');
+    for k in tree.children(node)? {
+        match tree.kind(k)? {
+            NodeKind::Element => {
+                if let Some(kn) = tree.name(k)?
+                    && kn.namespace == Some(W)
+                    && kn.local == "rsid"
+                {
+                    continue;
+                }
+                s.push_str(&canonical_style_string(tree, k, num_defs)?);
+            }
+            NodeKind::Text | NodeKind::CData => {
+                if let Some(t) = tree.text(k)? {
+                    s.push_str(&t);
+                }
+            }
+            _ => {}
+        }
+    }
+    s.push_str("</>");
+    Ok(s)
+}
+
+fn canonical_abstract_num(tree: &Tree, abs_node: NodeId) -> Result<String, Error> {
+    let mut s = String::from("<abstractNum>");
+    for k in tree.elements(abs_node)? {
+        if let Some(kn) = tree.name(k)?
+            && kn.namespace == Some(W)
+            && matches!(kn.local, "nsid" | "tmpl")
+        {
+            continue;
+        }
+        s.push_str(&canonical_w_string(tree, k)?);
+    }
+    s.push_str("</abstractNum>");
+    Ok(s)
+}
+
+fn collect_num_defs(
+    doc: &mut Document,
+    part: Option<&str>,
+) -> Result<HashMap<String, String>, Error> {
+    let Some(part) = part else {
+        return Ok(HashMap::new());
+    };
+    let tree = doc.xml(part)?;
+    let root = tree.root_element();
+    let mut abs_map: HashMap<String, String> = HashMap::new();
+    for c in tree.elements(root)? {
+        if tree.is(c, Some(W), "abstractNum")?
+            && let Some(aid) = tree.attribute(c, Some(W), "abstractNumId")?
+        {
+            abs_map.insert(aid.into_owned(), canonical_abstract_num(tree, c)?);
+        }
+    }
+    let mut num_defs = HashMap::new();
     for c in tree.elements(root)? {
         if tree.is(c, Some(W), "num")?
             && let Some(nid) = tree.attribute(c, Some(W), "numId")?
         {
-            ids.insert(nid.into_owned());
+            let mut def = String::new();
+            if let Some(abs_ref) = tree.child(c, Some(W), "abstractNumId")?
+                && let Some(aid) = tree.attribute(abs_ref, Some(W), "val")?
+            {
+                if let Some(abs_canon) = abs_map.get(aid.as_ref()) {
+                    def.push_str(abs_canon);
+                } else {
+                    def.push_str(&format!("abs:{aid}"));
+                }
+            }
+            for k in tree.elements(c)? {
+                if !tree.is(k, Some(W), "abstractNumId")? {
+                    def.push_str(&canonical_w_string(tree, k)?);
+                }
+            }
+            num_defs.insert(nid.into_owned(), def);
         }
     }
-    Ok(ids)
+    Ok(num_defs)
 }
 
 type NoteMaps = (HashMap<String, String>, HashMap<String, String>, i64);
@@ -1542,12 +2359,32 @@ fn collect_note_maps(
     if old_bytes.is_none() && new_bytes.is_none() {
         return Ok((HashMap::new(), HashMap::new(), 1));
     }
-    if old_bytes == new_bytes {
-        // Both documents have identical note parts — no remapping needed!
+    let old_rels = match old_part {
+        Some(p) => collect_rels(old_doc, p)?,
+        None => HashMap::new(),
+    };
+    let new_rels = match new_part {
+        Some(p) => collect_rels(new_doc, p)?,
+        None => HashMap::new(),
+    };
+    let rels_same = old_rels.len() == new_rels.len()
+        && old_rels.iter().all(|(k, ov)| {
+            new_rels.get(k).is_some_and(|nv| {
+                ov.external == nv.external
+                    && ov.kind == nv.kind
+                    && if ov.external {
+                        ov.target == nv.target
+                    } else {
+                        ov.content_hash == nv.content_hash
+                    }
+            })
+        });
+    if old_bytes == new_bytes && rels_same {
+        // Both documents have identical note parts and relationships.
         return Ok((HashMap::new(), HashMap::new(), 1));
     }
-    let old_map = collect_single_note_map(old_doc, old_part, item_local)?;
-    let new_map = collect_single_note_map(new_doc, new_part, item_local)?;
+    let old_map = collect_single_note_map(old_doc, old_part, item_local, &old_rels)?;
+    let new_map = collect_single_note_map(new_doc, new_part, item_local, &new_rels)?;
     let max_id = new_map
         .keys()
         .filter_map(|k| k.parse::<i64>().ok())
@@ -1556,10 +2393,71 @@ fn collect_note_maps(
     Ok((old_map, new_map, (max_id + 1).max(1)))
 }
 
+fn canonical_note_string(
+    tree: &Tree,
+    node: NodeId,
+    rels: &HashMap<String, RelInfo>,
+) -> Result<String, Error> {
+    let Some(name) = tree.name(node)? else {
+        return Ok(String::new());
+    };
+    let mut attrs: Vec<(Option<String>, String, String)> = tree
+        .attributes(node)?
+        .into_iter()
+        .filter(|a| !(a.name.namespace == Some(W) && a.name.local.starts_with("rsid")))
+        .map(|a| {
+            let val = if a.name.namespace == Some(R_NS)
+                && matches!(a.name.local, "id" | "embed" | "link")
+            {
+                match rels.get(a.value.as_ref()) {
+                    Some(rel) if rel.external => format!("ext:{}:{}", rel.kind, rel.target),
+                    Some(rel) => match &rel.content_hash {
+                        Some(h) => format!("int:{}:{h}", rel.kind),
+                        None => format!("int:{}:{}", rel.kind, rel.target),
+                    },
+                    None => format!("raw:{}", a.value),
+                }
+            } else {
+                a.value.into_owned()
+            };
+            (
+                a.name.namespace.map(str::to_string),
+                a.name.local.to_string(),
+                val,
+            )
+        })
+        .collect();
+    attrs.sort();
+    let mut s = format!("<{:?}:{}", name.namespace.unwrap_or(""), name.local);
+    for (ns_u, l, v) in attrs {
+        s.push_str(&format!(
+            " {:?}:{}={:?}",
+            ns_u.as_deref().unwrap_or(""),
+            l,
+            v
+        ));
+    }
+    s.push('>');
+    for k in tree.children(node)? {
+        match tree.kind(k)? {
+            NodeKind::Element => s.push_str(&canonical_note_string(tree, k, rels)?),
+            NodeKind::Text | NodeKind::CData => {
+                if let Some(t) = tree.text(k)? {
+                    s.push_str(&t);
+                }
+            }
+            _ => {}
+        }
+    }
+    s.push_str("</>");
+    Ok(s)
+}
+
 fn collect_single_note_map(
     doc: &mut Document,
     part: Option<&str>,
     item_local: &str,
+    rels: &HashMap<String, RelInfo>,
 ) -> Result<HashMap<String, String>, Error> {
     let Some(part) = part else {
         return Ok(HashMap::new());
@@ -1571,28 +2469,101 @@ fn collect_single_note_map(
         if tree.is(c, Some(W), item_local)?
             && let Some(id) = tree.attribute(c, Some(W), "id")?
         {
-            map.insert(id.into_owned(), canonical_w_string(tree, c)?);
+            map.insert(id.into_owned(), canonical_note_string(tree, c, rels)?);
         }
     }
     Ok(map)
 }
 
-fn collect_bookmarks(
-    doc: &mut Document,
-    main: &str,
-) -> Result<(HashSet<String>, HashSet<String>), Error> {
-    let tree = doc.xml(main)?;
-    let mut ids = HashSet::new();
-    let mut names = HashSet::new();
-    for n in tree.descendants(tree.root_element())? {
-        if tree.is(n, Some(W), "bookmarkStart")? {
-            if let Some(id) = tree.attribute(n, Some(W), "id")? {
-                ids.insert(id.into_owned());
-            }
-            if let Some(name) = tree.attribute(n, Some(W), "name")? {
-                names.insert(name.into_owned());
+type BookmarkMaps = (
+    HashSet<String>,
+    HashSet<String>,
+    HashMap<String, String>,
+    HashMap<String, String>,
+);
+
+/// Pre-maps all `old_doc` bookmarks to output IDs across the entire story:
+/// - Bookmarks whose `w:name` also exists in `new_doc` map to `new_doc`'s ID so
+///   starts/ends spanning changed and unchanged paragraphs stay paired.
+/// - Bookmarks present only in `old_doc` keep their ID if free in `new_doc`,
+///   otherwise receive a fresh package-unique ID.
+fn premap_bookmarks(
+    old_doc: &mut Document,
+    new_doc: &mut Document,
+    old_main: &str,
+    new_main: &str,
+    ids: &mut Ids,
+) -> Result<BookmarkMaps, Error> {
+    let mut used_ids = HashSet::new();
+    let mut used_names = HashSet::new();
+    let mut new_name_to_id: HashMap<String, String> = HashMap::new();
+    {
+        let tree = new_doc.xml(new_main)?;
+        for n in tree.descendants(tree.root_element())? {
+            if tree.is(n, Some(W), "bookmarkStart")? {
+                let id = tree.attribute(n, Some(W), "id")?.map(|v| v.into_owned());
+                let name = tree.attribute(n, Some(W), "name")?.map(|v| v.into_owned());
+                if let Some(id_s) = &id {
+                    used_ids.insert(id_s.clone());
+                }
+                if let Some(name_s) = &name {
+                    used_names.insert(name_s.clone());
+                    if let Some(id_s) = &id {
+                        new_name_to_id
+                            .entry(name_s.clone())
+                            .or_insert_with(|| id_s.clone());
+                    }
+                }
             }
         }
     }
-    Ok((ids, names))
+
+    let mut id_map = HashMap::new();
+    let mut name_map = HashMap::new();
+    {
+        let tree = old_doc.xml(old_main)?;
+        for n in tree.descendants(tree.root_element())? {
+            if tree.is(n, Some(W), "bookmarkStart")? {
+                let Some(old_id) = tree.attribute(n, Some(W), "id")?.map(|v| v.into_owned()) else {
+                    continue;
+                };
+                if id_map.contains_key(&old_id) {
+                    continue;
+                }
+                let old_name = tree.attribute(n, Some(W), "name")?.map(|v| v.into_owned());
+                if let Some(name_s) = &old_name
+                    && let Some(new_id) = new_name_to_id.get(name_s)
+                {
+                    id_map.insert(old_id.clone(), new_id.clone());
+                    name_map.insert(old_id, name_s.clone());
+                    continue;
+                }
+                let target_id = if !old_id.is_empty() && used_ids.insert(old_id.clone()) {
+                    old_id.clone()
+                } else {
+                    let fresh = ids.bookmark().to_string();
+                    used_ids.insert(fresh.clone());
+                    fresh
+                };
+                id_map.insert(old_id.clone(), target_id);
+                if let Some(name_s) = old_name {
+                    let target_name = if used_names.insert(name_s.clone()) {
+                        name_s
+                    } else {
+                        let mut k = 1u32;
+                        loop {
+                            let cand = format!("{name_s}_old{k}");
+                            if used_names.insert(cand.clone()) {
+                                break cand;
+                            }
+                            k += 1;
+                        }
+                    };
+                    name_map.insert(old_id, target_name);
+                }
+            }
+        }
+    }
+
+    Ok((used_ids, used_names, id_map, name_map))
 }

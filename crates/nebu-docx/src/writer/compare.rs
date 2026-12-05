@@ -101,8 +101,8 @@ pub fn compare(
     let mut ids = Ids::collect(&out_doc, &story_parts, ids::seed(&out_doc))?;
 
     // Build package-level bridge for relationship/media fingerprinting,
-    // style/numbering/note/comment imports, and bookmark ID remapping.
-    let mut pkg = PkgBridge::new(&mut old_doc, &mut out_doc, &old_main, &new_main)?;
+    // style/numbering/note/comment imports, and story-wide bookmark mapping.
+    let mut pkg = PkgBridge::new(&mut old_doc, &mut out_doc, &old_main, &new_main, &mut ids)?;
 
     let mut report = CompareReport::default();
     {
@@ -490,6 +490,22 @@ fn canon_element(
                 && matches!(a.name.local, "id" | "embed" | "link")
             {
                 pkg.canon_rel_value(is_old, &a.value)
+            } else if name.namespace == Some(W)
+                && a.name.namespace == Some(W)
+                && name.local == "numId"
+                && a.name.local == "val"
+            {
+                pkg.canon_num_value(is_old, &a.value)
+            } else if name.namespace == Some(W)
+                && a.name.namespace == Some(W)
+                && a.name.local == "id"
+            {
+                match name.local {
+                    "footnoteReference" => pkg.canon_footnote_value(is_old, &a.value),
+                    "endnoteReference" => pkg.canon_endnote_value(is_old, &a.value),
+                    "commentReference" => pkg.canon_comment_value(is_old, &a.value),
+                    _ => a.value.into_owned(),
+                }
             } else {
                 a.value.into_owned()
             };
@@ -1487,8 +1503,48 @@ impl Ctx<'_> {
         );
         let ppr_changed = old_ppr != new_ppr || style_ppr_changed;
 
-        let (old_tokens, _) = tokenize_paragraph(self.old_tree, old_p, self.pkg, true)?;
+        let (old_tokens, old_markers) = tokenize_paragraph(self.old_tree, old_p, self.pkg, true)?;
         let (new_tokens, markers) = tokenize_paragraph(self.new_tree, new_p, self.pkg, false)?;
+
+        // Reconcile bookmark markers between `old_p` and `new_p` using the
+        // story-wide bookmark ID mapping so cross-paragraph bookmark ranges
+        // survive both Accept and Reject.
+        let mut old_bm_keys: HashSet<(bool, String)> = HashSet::new();
+        for m in &old_markers {
+            if let Some((is_start, old_id)) = bookmark_marker_info(self.old_tree, m.node)? {
+                let mapped = self
+                    .pkg
+                    .mapped_bookmark_id(&old_id)
+                    .unwrap_or(&old_id)
+                    .to_string();
+                old_bm_keys.insert((is_start, mapped));
+            }
+        }
+        let mut new_bm_keys: HashSet<(bool, String)> = HashSet::new();
+        let mut new_only_bms: HashSet<NodeId> = HashSet::new();
+        for m in &markers {
+            if let Some((is_start, new_id)) = bookmark_marker_info(self.new_tree, m.node)? {
+                let key = (is_start, new_id);
+                if !old_bm_keys.contains(&key) {
+                    new_only_bms.insert(m.node);
+                }
+                new_bm_keys.insert(key);
+            }
+        }
+        let mut old_only_bms: Vec<&MarkerAnchor> = Vec::new();
+        for m in &old_markers {
+            if let Some((is_start, old_id)) = bookmark_marker_info(self.old_tree, m.node)? {
+                let mapped = self
+                    .pkg
+                    .mapped_bookmark_id(&old_id)
+                    .unwrap_or(&old_id)
+                    .to_string();
+                if !new_bm_keys.contains(&(is_start, mapped)) {
+                    old_only_bms.push(m);
+                }
+            }
+        }
+        let bookmarks_changed = !new_only_bms.is_empty() || !old_only_bms.is_empty();
 
         // Fast check: identical tokens and identical effective rPr on every token.
         let mut tokens_identical = old_tokens.len() == new_tokens.len()
@@ -1519,7 +1575,12 @@ impl Ctx<'_> {
             }
         }
 
-        if !ppr_changed && !para_rpr_changed && !sect_pr_changed && tokens_identical {
+        if !ppr_changed
+            && !para_rpr_changed
+            && !sect_pr_changed
+            && tokens_identical
+            && !bookmarks_changed
+        {
             return Ok(false);
         }
 
@@ -1536,8 +1597,39 @@ impl Ctx<'_> {
             self.format_changes += 1;
         }
 
-        if tokens_identical {
-            // Only paragraph/section/mark properties changed; leave all runs untouched!
+        let has_mid_old_bm = old_only_bms
+            .iter()
+            .any(|m| m.before_token > 0 && m.before_token < old_tokens.len());
+
+        if tokens_identical && !has_mid_old_bm {
+            // Only paragraph/section/mark properties or boundary bookmarks
+            // changed; leave all runs untouched!
+            for m in &markers {
+                if new_only_bms.contains(&m.node) {
+                    let ins = self.new_tree.create_element(Some(W), "w:ins")?;
+                    self.stamp_revision(ins)?;
+                    self.new_tree.insert_before(m.node, ins)?;
+                    self.new_tree.append(ins, m.node)?;
+                }
+            }
+            let ppr_node = self.new_tree.child(new_p, Some(W), "pPr")?;
+            let mut after_ppr = ppr_node;
+            for om in &old_only_bms {
+                if let Some(imported) = self.import_node(om.node)? {
+                    let del = self.new_tree.create_element(Some(W), "w:del")?;
+                    self.stamp_revision(del)?;
+                    self.new_tree.append(del, imported)?;
+                    if om.before_token == 0 {
+                        match after_ppr {
+                            Some(anchor) => self.new_tree.insert_after(anchor, del)?,
+                            None => self.new_tree.insert(new_p, 0, del)?,
+                        }
+                        after_ppr = Some(del);
+                    } else {
+                        self.new_tree.append(new_p, del)?;
+                    }
+                }
+            }
             return Ok(true);
         }
 
@@ -1557,13 +1649,21 @@ impl Ctx<'_> {
         }
 
         let mut marker_idx = 0usize;
+        let mut old_bm_idx = 0usize;
 
         // Group consecutive operations for clean, minimal XML emission.
         let mut i = 0;
         while i < ops.len() {
             match ops[i] {
                 DiffOp::Equal(oi, nj) => {
-                    flush_markers_before(self.new_tree, new_p, &markers, &mut marker_idx, nj)?;
+                    self.flush_old_bms_before(new_p, &old_only_bms, &mut old_bm_idx, oi)?;
+                    self.flush_new_markers_before(
+                        new_p,
+                        &markers,
+                        &mut marker_idx,
+                        nj,
+                        &new_only_bms,
+                    )?;
                     let ot = &old_tokens[oi];
                     let nt = &new_tokens[nj];
                     match &nt.payload {
@@ -1668,6 +1768,12 @@ impl Ctx<'_> {
                         let DiffOp::Delete(oi) = ops[i] else {
                             break;
                         };
+                        if old_bm_idx < old_only_bms.len()
+                            && old_only_bms[old_bm_idx].before_token <= oi
+                        {
+                            del_wrapper = None;
+                            self.flush_old_bms_before(new_p, &old_only_bms, &mut old_bm_idx, oi)?;
+                        }
                         match &old_tokens[oi].payload {
                             TokenPayload::Text(_) => {
                                 let mut text = String::new();
@@ -1729,12 +1835,12 @@ impl Ctx<'_> {
                         };
                         if marker_idx < markers.len() && markers[marker_idx].before_token <= nj {
                             ins_wrapper = None;
-                            flush_markers_before(
-                                self.new_tree,
+                            self.flush_new_markers_before(
                                 new_p,
                                 &markers,
                                 &mut marker_idx,
                                 nj,
+                                &new_only_bms,
                             )?;
                         }
                         match &new_tokens[nj].payload {
@@ -1803,14 +1909,60 @@ impl Ctx<'_> {
         }
 
         // Flush any remaining markers at the end of the paragraph.
-        flush_markers_before(
-            self.new_tree,
+        self.flush_old_bms_before(new_p, &old_only_bms, &mut old_bm_idx, old_tokens.len())?;
+        self.flush_new_markers_before(
             new_p,
             &markers,
             &mut marker_idx,
             new_tokens.len(),
+            &new_only_bms,
         )?;
         Ok(true)
+    }
+
+    fn flush_new_markers_before(
+        &mut self,
+        new_p: NodeId,
+        markers: &[MarkerAnchor],
+        marker_idx: &mut usize,
+        token_pos: usize,
+        new_only_bms: &HashSet<NodeId>,
+    ) -> Result<(), Error> {
+        while *marker_idx < markers.len() && markers[*marker_idx].before_token <= token_pos {
+            let node = markers[*marker_idx].node;
+            if new_only_bms.contains(&node) {
+                let ins = self.new_tree.create_element(Some(W), "w:ins")?;
+                self.stamp_revision(ins)?;
+                self.new_tree.append(ins, node)?;
+                self.new_tree.append(new_p, ins)?;
+            } else {
+                self.new_tree.append(new_p, node)?;
+            }
+            *marker_idx += 1;
+        }
+        Ok(())
+    }
+
+    fn flush_old_bms_before(
+        &mut self,
+        new_p: NodeId,
+        old_only_bms: &[&MarkerAnchor],
+        old_bm_idx: &mut usize,
+        old_token_pos: usize,
+    ) -> Result<(), Error> {
+        while *old_bm_idx < old_only_bms.len()
+            && old_only_bms[*old_bm_idx].before_token <= old_token_pos
+        {
+            let src = old_only_bms[*old_bm_idx].node;
+            if let Some(imported) = self.import_node(src)? {
+                let del = self.new_tree.create_element(Some(W), "w:del")?;
+                self.stamp_revision(del)?;
+                self.new_tree.append(del, imported)?;
+                self.new_tree.append(new_p, del)?;
+            }
+            *old_bm_idx += 1;
+        }
+        Ok(())
     }
 
     /// Records `<w:pPrChange>` inside `new_p`'s `<w:pPr>` holding `old_p`'s
@@ -2642,6 +2794,7 @@ impl Ctx<'_> {
             .collect();
         for p in paras {
             revise::mark_deleted(self.new_tree, p, self.track, self.ids)?;
+            self.wrap_paragraph_bookmarks(p, "w:del")?;
         }
         Ok(())
     }
@@ -2690,6 +2843,36 @@ impl Ctx<'_> {
         if let Some(imported) = self.import_node(old_block)? {
             self.insert_at(new_container, anchor, imported)?;
             revise::mark_deleted(self.new_tree, imported, self.track, self.ids)?;
+            let paras: Vec<NodeId> = std::iter::once(imported)
+                .chain(self.new_tree.descendants(imported)?)
+                .filter(|&n| self.new_tree.is(n, Some(W), "p").unwrap_or(false))
+                .collect();
+            for p in paras {
+                self.wrap_paragraph_bookmarks(p, "w:del")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Wraps direct `bookmarkStart`/`bookmarkEnd` children of `p` in `<w:del>`
+    /// or `<w:ins>` so settling Accept/Reject cleanly removes or restores
+    /// bookmarks belonging to deleted/inserted paragraphs.
+    fn wrap_paragraph_bookmarks(&mut self, p: NodeId, wrapper_qname: &str) -> Result<(), Error> {
+        let bms: Vec<NodeId> = self
+            .new_tree
+            .elements(p)?
+            .filter(|&c| {
+                self.new_tree
+                    .is(c, Some(W), "bookmarkStart")
+                    .unwrap_or(false)
+                    || self.new_tree.is(c, Some(W), "bookmarkEnd").unwrap_or(false)
+            })
+            .collect();
+        for bm in bms {
+            let wrap = self.new_tree.create_element(Some(W), wrapper_qname)?;
+            self.stamp_revision(wrap)?;
+            self.new_tree.insert_before(bm, wrap)?;
+            self.new_tree.append(wrap, bm)?;
         }
         Ok(())
     }
@@ -2791,6 +2974,7 @@ impl Ctx<'_> {
             self.stamp_revision(ins)?;
             self.new_tree.insert(rpr, 0, ins)?;
         }
+        self.wrap_paragraph_bookmarks(p, "w:ins")?;
         Ok(())
     }
 
@@ -3053,15 +3237,30 @@ impl Ctx<'_> {
                         }
                     }
 
-                    // Ensure referenced style and numbering definitions are imported.
+                    // Ensure referenced style and numbering definitions are imported
+                    // and remapped on collision.
                     if name.namespace == Some(W)
                         && attr.name.namespace == Some(W)
                         && attr.name.local == "val"
                     {
                         if matches!(name.local, "pStyle" | "rStyle" | "tblStyle") {
-                            self.pkg.ensure_style(&attr.value);
+                            let mapped = self.pkg.map_style_id(&attr.value);
+                            self.new_tree.set_attribute(
+                                dst,
+                                attr.name.namespace,
+                                &aqname,
+                                &mapped,
+                            )?;
+                            continue;
                         } else if name.local == "numId" {
-                            self.pkg.ensure_num(&attr.value);
+                            let mapped = self.pkg.map_num_id(&attr.value);
+                            self.new_tree.set_attribute(
+                                dst,
+                                attr.name.namespace,
+                                &aqname,
+                                &mapped,
+                            )?;
+                            continue;
                         }
                     }
 
@@ -3112,18 +3311,23 @@ fn cell_grid_span(tree: &Tree, tc: NodeId) -> Result<usize, Error> {
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn flush_markers_before(
-    tree: &mut Tree,
-    new_p: NodeId,
-    markers: &[MarkerAnchor],
-    marker_idx: &mut usize,
-    token_pos: usize,
-) -> Result<(), Error> {
-    while *marker_idx < markers.len() && markers[*marker_idx].before_token <= token_pos {
-        tree.append(new_p, markers[*marker_idx].node)?;
-        *marker_idx += 1;
+fn bookmark_marker_info(tree: &Tree, node: NodeId) -> Result<Option<(bool, String)>, Error> {
+    let Some(name) = tree.name(node)? else {
+        return Ok(None);
+    };
+    if name.namespace != Some(W) {
+        return Ok(None);
     }
-    Ok(())
+    let is_start = match name.local {
+        "bookmarkStart" => true,
+        "bookmarkEnd" => false,
+        _ => return Ok(None),
+    };
+    let id = tree
+        .attribute(node, Some(W), "id")?
+        .map(|v| v.into_owned())
+        .unwrap_or_default();
+    Ok(Some((is_start, id)))
 }
 
 fn is_owned_by_paragraph(

@@ -1065,3 +1065,385 @@ fn invalid_tracking_date_is_rejected() {
         );
     }
 }
+
+fn with_styles(doc: &Document, inner: &str) -> Document {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    replace_part(
+        doc,
+        "word/styles.xml",
+        format!(r#"<w:styles xmlns:w="{W}">{inner}</w:styles>"#).into_bytes(),
+    )
+}
+
+fn with_numbering(doc: &Document, aid: u32, nid: u32, fmt: &str) -> Document {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    replace_part(
+        doc,
+        "word/numbering.xml",
+        format!(
+            r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="{aid}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="{nid}"><w:abstractNumId w:val="{aid}"/></w:num></w:numbering>"#
+        )
+        .into_bytes(),
+    )
+}
+
+fn without_part(doc: &Document, part: &str) -> Document {
+    let mut entries = support::entries(&doc.to_bytes().unwrap());
+    entries.retain(|(n, _)| n != part);
+    for (n, b) in &mut entries {
+        if n == "word/_rels/document.xml.rels" || n == "[Content_Types].xml" {
+            let mut s = String::from_utf8(b.clone()).unwrap();
+            let needle = if n == "[Content_Types].xml" {
+                format!(r#"PartName="/{part}""#)
+            } else {
+                format!(r#"Target="{}""#, part.strip_prefix("word/").unwrap_or(part))
+            };
+            while let Some(i) = s.find(&needle) {
+                let start = s[..i].rfind('<').unwrap();
+                let end = i + s[i..].find('>').unwrap() + 1;
+                s.replace_range(start..end, "");
+            }
+            *b = s.into_bytes();
+        }
+    }
+    let refs: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    Document::from_bytes(support::zip(&refs, false)).unwrap()
+}
+
+fn doc_with_note(kind: &str, inner: &str) -> Document {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let (ref_xml, root) = match kind {
+        "footnote" => (r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#, "footnotes"),
+        "endnote" => (r#"<w:r><w:endnoteReference w:id="1"/></w:r>"#, "endnotes"),
+        _ => (
+            r#"<w:commentRangeStart w:id="1"/><w:r><w:t>commented</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>"#,
+            "comments",
+        ),
+    };
+    let mut d = doc_with_body(&format!(
+        "<w:p>{ref_xml}</w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>"
+    ));
+    let part = format!("word/{root}.xml");
+    let author = if kind == "comment" {
+        r#" w:author="A""#
+    } else {
+        ""
+    };
+    let contents = format!(
+        r#"<w:{root} xmlns:w="{W}" xmlns:r="{R}"><w:{kind} w:id="1"{author}>{inner}</w:{kind}></w:{root}>"#
+    );
+    if d.read_part(&part).is_ok() {
+        d = replace_part(&d, &part, contents.into_bytes());
+    } else {
+        d.add_part(
+            &part,
+            &format!("application/vnd.openxmlformats-officedocument.wordprocessingml.{root}+xml"),
+            contents.into_bytes(),
+        )
+        .unwrap();
+    }
+    let rel_kind = format!("{R}/{root}");
+    if !d
+        .relationships("word/document.xml")
+        .unwrap()
+        .iter()
+        .any(|r| r.kind == rel_kind)
+    {
+        d.add_relationship(
+            "word/document.xml",
+            &rel_kind,
+            nebu_docx::Target::Part(&part),
+        )
+        .unwrap();
+    }
+    d
+}
+
+fn part_xml(doc: &Document, part: &str) -> String {
+    String::from_utf8(doc.read_part(part).unwrap()).unwrap()
+}
+
+#[test]
+fn style_collision_and_transitive_dependency_remapped() {
+    let keep = "<w:p><w:r><w:t>keep</w:t></w:r></w:p>";
+
+    // Direct collision: old style X is italic, new style X is bold.
+    let body = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="X"/></w:pPr><w:r><w:t>gone</w:t></w:r></w:p>{keep}"#
+    );
+    let old = with_styles(
+        &doc_with_body(&body),
+        r#"<w:style w:type="paragraph" w:styleId="X"><w:name w:val="X"/><w:rPr><w:i/></w:rPr></w:style>"#,
+    );
+    let new = with_styles(
+        &doc_with_body(keep),
+        r#"<w:style w:type="paragraph" w:styleId="X"><w:name w:val="X"/><w:rPr><w:b/></w:rPr></w:style>"#,
+    );
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+
+    let mut rej = Document::from_bytes(diff.to_bytes().unwrap()).unwrap();
+    settle(&mut rej, false, None).unwrap();
+    let rej_styles = part_xml(&rej, "word/styles.xml");
+    let rej_doc = doc_xml(&rej);
+    assert!(
+        rej_styles.contains("<w:i/>") && rej_styles.contains("<w:b/>"),
+        "both old italic and new bold styles must coexist: {rej_styles}"
+    );
+    assert!(
+        rej_doc.contains("X_old1"),
+        "deleted paragraph must reference remapped old style: {rej_doc}"
+    );
+
+    // Transitive collision: OnlyOld -> basedOn Base (old italic vs new bold).
+    let body2 = format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="OnlyOld"/></w:pPr><w:r><w:t>gone</w:t></w:r></w:p>{keep}"#
+    );
+    let old2 = with_styles(
+        &doc_with_body(&body2),
+        r#"<w:style w:type="paragraph" w:styleId="OnlyOld"><w:name w:val="Old"/><w:basedOn w:val="Base"/></w:style><w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:rPr><w:i/></w:rPr></w:style>"#,
+    );
+    let new2 = with_styles(
+        &doc_with_body(keep),
+        r#"<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:rPr><w:b/></w:rPr></w:style>"#,
+    );
+    let (diff2, _) = compare(&old2, &new2, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old2, &new2, &diff2);
+
+    let mut rej2 = Document::from_bytes(diff2.to_bytes().unwrap()).unwrap();
+    settle(&mut rej2, false, None).unwrap();
+    let rej2_styles = part_xml(&rej2, "word/styles.xml");
+    assert!(
+        rej2_styles.contains("<w:i/>") && rej2_styles.contains(r#"w:basedOn w:val="Base_old1""#),
+        "OnlyOld must point to remapped italic Base_old1: {rej2_styles}"
+    );
+}
+
+#[test]
+fn numbering_collision_and_multiple_abstract_ids_stay_unique() {
+    let keep = "<w:p><w:r><w:t>keep</w:t></w:r></w:p>";
+
+    // Direct numId collision: old 99 is upperRoman, new 99 is lowerLetter.
+    let body = format!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="99"/></w:numPr></w:pPr><w:r><w:t>gone</w:t></w:r></w:p>{keep}"#
+    );
+    let old = with_numbering(&doc_with_body(&body), 1, 99, "upperRoman");
+    let new = with_numbering(&doc_with_body(keep), 1, 99, "lowerLetter");
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+
+    let mut rej = Document::from_bytes(diff.to_bytes().unwrap()).unwrap();
+    settle(&mut rej, false, None).unwrap();
+    let nums = part_xml(&rej, "word/numbering.xml");
+    assert!(nums.contains("upperRoman") && nums.contains("lowerLetter"));
+    assert!(doc_xml(&rej).contains(r#"w:numId w:val="100""#));
+
+    // Multiple imported abstractNumIds: preserve free ID 2, then remap colliding ID 1 to 3 (not 2!).
+    let body2 = format!(
+        r#"<w:p><w:pPr><w:numPr><w:numId w:val="99"/></w:numPr></w:pPr><w:r><w:t>gone a</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:numId w:val="98"/></w:numPr></w:pPr><w:r><w:t>gone b</w:t></w:r></w:p>{keep}"#
+    );
+    let old2_base = with_numbering(&doc_with_body(&body2), 2, 99, "upperRoman");
+    let n = part_xml(&old2_base, "word/numbering.xml");
+    let extra = r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="upperLetter"/><w:lvlText w:val="%1)"/></w:lvl></w:abstractNum>"#;
+    let n = n
+        .replace(
+            r#"<w:num w:numId="99">"#,
+            &format!(r#"{extra}<w:num w:numId="99">"#),
+        )
+        .replace(
+            "</w:numbering>",
+            r#"<w:num w:numId="98"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+        );
+    let old2 = replace_part(&old2_base, "word/numbering.xml", n.into_bytes());
+    let new2 = with_numbering(&doc_with_body(keep), 1, 10, "lowerLetter");
+
+    let (diff2, _) = compare(&old2, &new2, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old2, &new2, &diff2);
+    let n2 = part_xml(&diff2, "word/numbering.xml");
+    assert_eq!(
+        n2.matches(r#"w:abstractNumId="2""#).count(),
+        1,
+        "abstractNumId 2 must appear exactly once: {n2}"
+    );
+    assert_eq!(
+        n2.matches(r#"w:abstractNumId="3""#).count(),
+        1,
+        "colliding abstractNumId 1 must be remapped to 3: {n2}"
+    );
+}
+
+#[test]
+fn inherited_property_addition_and_toggle_style_settle() {
+    let keep = "<w:p><w:r><w:t>keep</w:t></w:r></w:p>";
+
+    // New adds bold in docDefaults; Reject must cancel inherited bold with w:b w:val="0".
+    let old = with_styles(&doc_with_body(keep), "");
+    let new = with_styles(
+        &doc_with_body(keep),
+        "<w:docDefaults><w:rPrDefault><w:rPr><w:b/></w:rPr></w:rPrDefault></w:docDefaults>",
+    );
+    let (diff, rep) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert!(rep.blocks_changed > 0 && rep.format_changes > 0);
+    assert_invariants(&old, &new, &diff);
+    let acc = settled_doc_xml(&diff, true);
+    assert!(!acc.contains("rPrChange") && !acc.contains(r#"w:b w:val="0""#));
+    let rej = settled_doc_xml(&diff, false);
+    assert!(
+        rej.contains(r#"<w:b w:val="0"/>"#),
+        "Reject must explicitly cancel newly inherited bold: {rej}"
+    );
+
+    // Toggle property: Base has <w:b/>, X basedOn Base also has <w:b/> => effective bold is OFF.
+    let body = r#"<w:p><w:pPr><w:pStyle w:val="X"/></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#;
+    let old_t = with_styles(
+        &doc_with_body(body),
+        r#"<w:style w:type="paragraph" w:styleId="Base"><w:name w:val="Base"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="X"><w:name w:val="X"/><w:basedOn w:val="Base"/><w:rPr><w:b/></w:rPr></w:style>"#,
+    );
+    let new_t = with_styles(
+        &doc_with_body(body),
+        r#"<w:style w:type="paragraph" w:styleId="X"><w:name w:val="X"/><w:rPr><w:i/></w:rPr></w:style>"#,
+    );
+    let (diff_t, _) = compare(&old_t, &new_t, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old_t, &new_t, &diff_t);
+    let rej_t = settled_doc_xml(&diff_t, false);
+    assert!(
+        !rej_t.contains("<w:b/>"),
+        "Reject must not turn on bold that was toggled off: {rej_t}"
+    );
+    assert!(
+        rej_t.contains(r#"<w:i w:val="0"/>"#),
+        "Reject must cancel newly inherited italic: {rej_t}"
+    );
+}
+
+#[test]
+fn note_and_comment_relationships_are_imported() {
+    const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let keep = "<w:p><w:r><w:t>keep</w:t></w:r></w:p>";
+    for (kind, root) in [
+        ("footnote", "footnotes"),
+        ("endnote", "endnotes"),
+        ("comment", "comments"),
+    ] {
+        let mut old = doc_with_note(
+            kind,
+            r#"<w:p><w:hyperlink r:id="rIdNote"><w:r><w:t>old note link</w:t></w:r></w:hyperlink></w:p>"#,
+        );
+        let p = format!("word/{root}.xml");
+        let rid = old
+            .add_relationship(
+                &p,
+                &format!("{R}/hyperlink"),
+                nebu_docx::Target::External("https://old-note.example/"),
+            )
+            .unwrap();
+        old = replace_part(
+            &old,
+            &p,
+            part_xml(&old, &p).replace("rIdNote", &rid).into_bytes(),
+        );
+        let new = without_part(&doc_with_body(keep), &p);
+        let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+        assert_invariants(&old, &new, &diff);
+
+        let mut rej = Document::from_bytes(diff.to_bytes().unwrap()).unwrap();
+        settle(&mut rej, false, None).unwrap();
+        assert!(
+            rej.relationships(&p)
+                .unwrap()
+                .iter()
+                .any(|r| r.target == "https://old-note.example/"),
+            "{root} lost its hyperlink relationship on Reject"
+        );
+    }
+}
+
+#[test]
+fn numbering_definition_and_note_content_only_changes_are_tracked() {
+    // Numbering definition-only change (body paragraph and numId unchanged).
+    let body = r#"<w:p><w:pPr><w:numPr><w:numId w:val="99"/></w:numPr></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#;
+    let old_n = with_numbering(&doc_with_body(body), 1, 99, "upperRoman");
+    let new_n = with_numbering(&doc_with_body(body), 1, 99, "lowerLetter");
+    let (diff_n, rep_n) = compare(&old_n, &new_n, &fixed_opts("Editor")).unwrap();
+    assert!(rep_n.blocks_changed > 0 && rep_n.format_changes > 0);
+    assert_invariants(&old_n, &new_n, &diff_n);
+    let rej_n = settled_doc_xml(&diff_n, false);
+    assert!(
+        rej_n.contains(r#"w:numId w:val="100""#),
+        "Reject must restore old upperRoman numbering: {rej_n}"
+    );
+    assert!(part_xml(&diff_n, "word/numbering.xml").contains("upperRoman"));
+
+    // Footnote, endnote, and comment content-only changes.
+    for kind in ["footnote", "endnote", "comment"] {
+        let old = doc_with_note(kind, "<w:p><w:r><w:t>old note</w:t></w:r></w:p>");
+        let p = format!("word/{kind}s.xml");
+        let new = replace_part(
+            &old,
+            &p,
+            part_xml(&old, &p)
+                .replace("old note", "new note")
+                .into_bytes(),
+        );
+        let (diff, rep) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+        assert!(
+            rep.blocks_changed > 0,
+            "content-only {kind} change was invisible: {rep:?}"
+        );
+        assert_invariants(&old, &new, &diff);
+        let acc = settled_doc_xml(&diff, true);
+        let rej = settled_doc_xml(&diff, false);
+        assert!(
+            acc.contains(r#"w:id="1""#),
+            "Accept should reference id 1: {acc}"
+        );
+        assert!(
+            rej.contains(r#"w:id="2""#),
+            "Reject should reference imported id 2: {rej}"
+        );
+        let notes = part_xml(&diff, &p);
+        assert!(notes.contains("old note") && notes.contains("new note"));
+    }
+}
+
+#[test]
+fn cross_paragraph_bookmark_ranges_survive_accept_and_reject() {
+    // Case A: old starts in P1 and ends after `gone` in P2; new removes P2 and closes in P1.
+    let old_a = doc_with_body(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="span"/><w:r><w:t>keep</w:t></w:r></w:p><w:p><w:r><w:t>gone</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+    );
+    let new_a = doc_with_body(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="span"/><w:r><w:t>keep</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+    );
+    let (diff_a, _) = compare(&old_a, &new_a, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old_a, &new_a, &diff_a);
+    let rej_a = settled_doc_xml(&diff_a, false);
+    assert_eq!(rej_a.matches("bookmarkStart").count(), 1);
+    assert_eq!(rej_a.matches("bookmarkEnd").count(), 1);
+    assert!(
+        rej_a.find("bookmarkEnd").unwrap() > rej_a.find("gone").unwrap(),
+        "Reject must keep bookmarkEnd after restored second paragraph: {rej_a}"
+    );
+    let acc_a = settled_doc_xml(&diff_a, true);
+    assert_eq!(acc_a.matches("bookmarkStart").count(), 1);
+    assert_eq!(acc_a.matches("bookmarkEnd").count(), 1);
+    assert!(!acc_a.contains("gone"));
+
+    // Case B: old starts in deleted P1 and ends in surviving P2; new has only P2 without bookmark.
+    let old_b = doc_with_body(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="span"/><w:r><w:t>gone</w:t></w:r></w:p><w:p><w:r><w:t>keep</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#,
+    );
+    let new_b = doc_with_body("<w:p><w:r><w:t>keep</w:t></w:r></w:p>");
+    let (diff_b, _) = compare(&old_b, &new_b, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old_b, &new_b, &diff_b);
+    let rej_b = settled_doc_xml(&diff_b, false);
+    assert_eq!(rej_b.matches("bookmarkStart").count(), 1);
+    assert_eq!(rej_b.matches("bookmarkEnd").count(), 1);
+    let acc_b = settled_doc_xml(&diff_b, true);
+    assert_eq!(acc_b.matches("bookmarkStart").count(), 0);
+    assert_eq!(acc_b.matches("bookmarkEnd").count(), 0);
+}
