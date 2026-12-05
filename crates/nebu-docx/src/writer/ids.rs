@@ -22,6 +22,16 @@ pub(crate) struct Ids {
     next_drawing: u64,
     next_revision: u64,
     used_revision: HashSet<u64>,
+    recording: bool,
+    added_para: Vec<u32>,
+    added_revision: Vec<u64>,
+}
+
+pub(crate) struct IdsCheckpoint {
+    state: u64,
+    next_bookmark: u64,
+    next_drawing: u64,
+    next_revision: u64,
 }
 
 impl Ids {
@@ -50,7 +60,42 @@ impl Ids {
             next_drawing: drawing,
             next_revision: revision,
             used_revision,
+            recording: false,
+            added_para: Vec::new(),
+            added_revision: Vec::new(),
         })
+    }
+
+    pub fn begin_checkpoint(&mut self) -> IdsCheckpoint {
+        self.recording = true;
+        self.added_para.clear();
+        self.added_revision.clear();
+        IdsCheckpoint {
+            state: self.state,
+            next_bookmark: self.next_bookmark,
+            next_drawing: self.next_drawing,
+            next_revision: self.next_revision,
+        }
+    }
+
+    pub fn commit_checkpoint(&mut self) {
+        self.recording = false;
+        self.added_para.clear();
+        self.added_revision.clear();
+    }
+
+    pub fn rollback_checkpoint(&mut self, cp: IdsCheckpoint) {
+        self.state = cp.state;
+        self.next_bookmark = cp.next_bookmark;
+        self.next_drawing = cp.next_drawing;
+        self.next_revision = cp.next_revision;
+        for v in self.added_para.drain(..) {
+            self.para.remove(&v);
+        }
+        for v in self.added_revision.drain(..) {
+            self.used_revision.remove(&v);
+        }
+        self.recording = false;
     }
 
     /// A paragraph id no part uses, below `0x80000000`.
@@ -64,6 +109,9 @@ impl Ids {
             self.state = x;
             let v = (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as u32 & 0x7FFF_FFFF;
             if v != 0 && self.para.insert(v) {
+                if self.recording {
+                    self.added_para.push(v);
+                }
                 return v;
             }
         }
@@ -87,6 +135,9 @@ impl Ids {
         loop {
             self.next_revision = self.next_revision.wrapping_add(1);
             if self.used_revision.insert(self.next_revision) {
+                if self.recording {
+                    self.added_revision.push(self.next_revision);
+                }
                 return self.next_revision;
             }
             // The used set holds at most as many ids as the document's
@@ -343,6 +394,9 @@ mod tests {
             next_drawing: 0,
             next_revision: u64::MAX,
             used_revision: [u64::MAX, 0, 1].into_iter().collect(),
+            recording: false,
+            added_para: Vec::new(),
+            added_revision: Vec::new(),
         };
         // Would panic on overflow with `+= 1` and would reuse 0 or 1 with
         // a wrapping counter that does not track use.

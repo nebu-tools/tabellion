@@ -25,6 +25,33 @@ pub(crate) struct Media {
     parts: HashMap<String, String>,
     /// Extensions whose default content type is the picture's.
     types: HashMap<&'static str, bool>,
+    recording: bool,
+    added_parts: Vec<String>,
+    added_types: Vec<&'static str>,
+}
+
+impl Media {
+    pub fn begin_checkpoint(&mut self) {
+        self.recording = true;
+        self.added_parts.clear();
+        self.added_types.clear();
+    }
+
+    pub fn commit_checkpoint(&mut self) {
+        self.recording = false;
+        self.added_parts.clear();
+        self.added_types.clear();
+    }
+
+    pub fn rollback_checkpoint(&mut self) {
+        for k in self.added_parts.drain(..) {
+            self.parts.remove(&k);
+        }
+        for k in self.added_types.drain(..) {
+            self.types.remove(k);
+        }
+        self.recording = false;
+    }
 }
 
 /// A picture format the writer takes.
@@ -270,7 +297,7 @@ pub(crate) fn header(b: &[u8], limits: &crate::Limits) -> Result<Header, String>
     Err("the picture is not a PNG, JPEG, GIF or SVG".into())
 }
 
-fn bytes_of(s: &Session<'_>, src: &Source, path: &str) -> Result<Vec<u8>, Error> {
+fn bytes_of(s: &Session<'_, '_>, src: &Source, path: &str) -> Result<Vec<u8>, Error> {
     match src {
         Source::Data(d) => Ok(d.clone()),
         Source::File(f) => {
@@ -329,7 +356,7 @@ fn bytes_of(s: &Session<'_>, src: &Source, path: &str) -> Result<Vec<u8>, Error>
 
 /// Stores a picture once and returns the relationship id from the part.
 fn store(
-    s: &mut Session<'_>,
+    s: &mut Session<'_, '_>,
     doc: &mut Document,
     bytes: Vec<u8>,
     format: Format,
@@ -367,7 +394,9 @@ fn store(
                             }
                             Some(t) => t == format.content_type(),
                         };
-                        s.media.types.insert(ext, f);
+                        if s.media.types.insert(ext, f).is_none() && s.media.recording {
+                            s.media.added_types.push(ext);
+                        }
                         f
                     }
                 };
@@ -377,7 +406,9 @@ fn store(
                     doc.add_part(&name, format.content_type(), bytes)?;
                 }
             }
-            s.media.parts.insert(hash, name.clone());
+            if s.media.parts.insert(hash.clone(), name.clone()).is_none() && s.media.recording {
+                s.media.added_parts.push(hash);
+            }
             name
         }
     };
@@ -385,7 +416,7 @@ fn store(
 }
 
 pub(crate) fn picture(
-    s: &mut Session<'_>,
+    s: &mut Session<'_, '_>,
     doc: &mut Document,
     image: &Image,
     ctx: &Ctx,

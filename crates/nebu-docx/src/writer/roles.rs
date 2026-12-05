@@ -210,6 +210,13 @@ pub(crate) struct StyleBook {
     part: Option<String>,
     pub added_names: Vec<String>,
     resolved: HashMap<Role, (Option<String>, RoleSource)>,
+    recording: bool,
+    undo_ids: Vec<String>,
+    undo_added: Vec<(String, Option<(String, StyleKind)>)>,
+}
+
+pub(crate) struct StyleBookCheckpoint {
+    part: Option<String>,
 }
 
 /// The `w:style` elements of Word's definitions, by stored name in lower
@@ -232,7 +239,47 @@ impl StyleBook {
             part,
             added_names: vec![],
             resolved: HashMap::new(),
+            recording: false,
+            undo_ids: Vec::new(),
+            undo_added: Vec::new(),
         }
+    }
+
+    pub fn begin_call(&mut self) -> StyleBookCheckpoint {
+        self.added_names.clear();
+        self.resolved.clear();
+        self.recording = true;
+        self.undo_ids.clear();
+        self.undo_added.clear();
+        StyleBookCheckpoint {
+            part: self.part.clone(),
+        }
+    }
+
+    pub fn commit_call(&mut self) {
+        self.recording = false;
+        self.undo_ids.clear();
+        self.undo_added.clear();
+    }
+
+    pub fn rollback_call(&mut self, cp: StyleBookCheckpoint) {
+        self.part = cp.part;
+        for id in self.undo_ids.drain(..) {
+            self.ids.remove(&id);
+        }
+        for (k, prev) in self.undo_added.drain(..).rev() {
+            match prev {
+                Some(v) => {
+                    self.added.insert(k, v);
+                }
+                None => {
+                    self.added.remove(&k);
+                }
+            }
+        }
+        self.added_names.clear();
+        self.resolved.clear();
+        self.recording = false;
     }
 
     pub fn styles(&self) -> &Styles {
@@ -350,9 +397,17 @@ impl StyleBook {
     }
 
     fn note_added(&mut self, id: &str, name: &str, kind: StyleKind) {
-        self.ids.insert(id.to_lowercase());
-        self.added.insert(style_key(name), (id.to_string(), kind));
-        self.added.insert(id.to_lowercase(), (id.to_string(), kind));
+        let id_low = id.to_lowercase();
+        let name_key = style_key(name);
+        if self.ids.insert(id_low.clone()) && self.recording {
+            self.undo_ids.push(id_low.clone());
+        }
+        let prev_name = self.added.insert(name_key.clone(), (id.to_string(), kind));
+        let prev_id = self.added.insert(id_low.clone(), (id.to_string(), kind));
+        if self.recording {
+            self.undo_added.push((name_key, prev_name));
+            self.undo_added.push((id_low, prev_id));
+        }
         self.added_names.push(name.to_string());
     }
 

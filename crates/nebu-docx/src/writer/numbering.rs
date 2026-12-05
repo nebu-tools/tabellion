@@ -44,6 +44,15 @@ pub(crate) struct Lists {
     anchors: Option<(Option<NodeId>, Option<NodeId>)>,
 }
 
+pub(crate) struct ListsCheckpoint {
+    part: Option<String>,
+    looked: bool,
+    next_abstract: u64,
+    next_num: u64,
+    own: HashMap<bool, String>,
+    anchors: Option<(Option<NodeId>, Option<NodeId>)>,
+}
+
 /// How a list is numbered.
 enum Plan {
     /// One instance over this definition; items take this style.
@@ -70,6 +79,26 @@ impl Lists {
             own: HashMap::new(),
             anchors: None,
         }
+    }
+
+    pub fn checkpoint(&self) -> ListsCheckpoint {
+        ListsCheckpoint {
+            part: self.part.clone(),
+            looked: self.looked,
+            next_abstract: self.next_abstract,
+            next_num: self.next_num,
+            own: self.own.clone(),
+            anchors: self.anchors,
+        }
+    }
+
+    pub fn rollback(&mut self, cp: ListsCheckpoint) {
+        self.part = cp.part;
+        self.looked = cp.looked;
+        self.next_abstract = cp.next_abstract;
+        self.next_num = cp.next_num;
+        self.own = cp.own;
+        self.anchors = cp.anchors;
     }
 
     /// The definition behind a numbering instance, with its level count
@@ -132,7 +161,7 @@ fn own_definition(id: &str, ordered: bool, nsid: u32) -> String {
     x
 }
 
-impl Session<'_> {
+impl Session<'_, '_> {
     /// The numbering part, created if the document has none.
     fn numbering_part(&mut self, doc: &mut Document) -> Result<String, Error> {
         if !self.lists.looked {
@@ -246,7 +275,7 @@ impl Session<'_> {
             Role::ListBullet
         };
         let style = self.style_ref(doc, role)?;
-        let numbered_by = |s: &Session<'_>, id: &str| {
+        let numbered_by = |s: &Session<'_, '_>, id: &str| {
             s.book
                 .styles()
                 .get(id)

@@ -397,3 +397,59 @@ fn inserting_a_table_of_n_rows() {
         300,
     );
 }
+
+#[test]
+fn session_insert_cost_is_independent_of_document_size() {
+    let mut s = crate::EditSession::from_bytes(SAMPLE.to_vec()).unwrap();
+    let opts = WriteOptions::default();
+    let p = para("One paragraph.", vec![]);
+    let tbl = Block::Table(Table {
+        rows: (0..4)
+            .map(|_| Row {
+                cells: vec![Cell::new(vec![para("x", vec![])]); 3],
+            })
+            .collect(),
+        header_rows: 1,
+        first_column: false,
+        style: None,
+        widths: None,
+        caption: Some(vec![Inline::text("Counts")]),
+        label: None,
+    });
+    for _ in 0..100 {
+        s.insert(Place::End, std::slice::from_ref(&p), &opts)
+            .unwrap();
+    }
+    let start = cost::work();
+    s.insert(Place::End, std::slice::from_ref(&p), &opts)
+        .unwrap();
+    let para_100 = cost::work() - start;
+
+    let start = cost::work();
+    s.insert(Place::End, std::slice::from_ref(&tbl), &opts)
+        .unwrap();
+    let tbl_100 = cost::work() - start;
+
+    for _ in 0..4_900 {
+        s.insert(Place::End, std::slice::from_ref(&p), &opts)
+            .unwrap();
+    }
+    let start = cost::work();
+    s.insert(Place::End, std::slice::from_ref(&p), &opts)
+        .unwrap();
+    let para_5000 = cost::work() - start;
+
+    let start = cost::work();
+    s.insert(Place::End, std::slice::from_ref(&tbl), &opts)
+        .unwrap();
+    let tbl_5000 = cost::work() - start;
+
+    assert!(
+        para_5000 <= para_100 * 2,
+        "paragraph insert grew with size: {para_100} steps at 100 blocks, {para_5000} at 5,000"
+    );
+    assert!(
+        tbl_5000 <= tbl_100 * 2,
+        "table insert grew with size: {tbl_100} steps at 100 blocks, {tbl_5000} at 5,000"
+    );
+}

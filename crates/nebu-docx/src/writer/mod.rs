@@ -35,6 +35,7 @@ use crate::xml::NodeId;
 use crate::{Document, Error};
 
 pub use roles::{Role, RoleSource, Roles};
+pub use session::EditSession;
 
 /// Where content goes.
 ///
@@ -192,6 +193,13 @@ pub struct Inserted {
 }
 
 impl Document {
+    /// Converts this document into a long-lived [`EditSession`], keeping
+    /// writer indices across repeated insertions and deferring field updates
+    /// until save or read.
+    pub fn into_session(self) -> EditSession {
+        EditSession::new(self)
+    }
+
     /// Writes blocks at a place. See [`Document::insert_all`].
     pub fn insert(
         &mut self,
@@ -205,35 +213,14 @@ impl Document {
     /// Writes blocks at several places in one pass.
     ///
     /// The content is checked whole first, then every place; an error
-    /// leaves the document as it was. The cost is one reading of the views,
-    /// the content written, and one pass over the body for the field
-    /// results.
+    /// leaves the document as it was via an undo log. Single-call
+    /// insertions run as a one-call [`EditSession`].
     pub fn insert_all(
         &mut self,
         items: &[(Place, &[Block])],
         opts: &WriteOptions,
     ) -> Result<Inserted, Error> {
-        // Check everything before the first change.
-        for (i, (_, blocks)) in items.iter().enumerate() {
-            let c = Content {
-                blocks: blocks.to_vec(),
-                table_styles: if i == 0 {
-                    opts.table_styles.clone()
-                } else {
-                    vec![]
-                },
-            };
-            c.check(&opts.limits)?;
-        }
-        // A failure half-way would leave a part changed: work on a copy.
-        let backup = self.snapshot();
-        match session::run(self, items, opts) {
-            Ok(r) => Ok(r),
-            Err(e) => {
-                self.restore(backup);
-                Err(e)
-            }
-        }
+        session::run(self, items, opts)
     }
 
     /// Recomputes every `SEQ` and bare `REF` result in the body and
@@ -262,11 +249,14 @@ impl Document {
     /// a Word user made to it. A name alone must name a table style of the
     /// document; otherwise the error lists the table styles it has.
     pub fn ensure_table_style(&mut self, style: &TableStyle) -> Result<String, Error> {
-        let backup = self.snapshot();
+        self.begin_undo();
         match roles::ensure_table_style(self, style) {
-            Ok(r) => Ok(r),
+            Ok(r) => {
+                self.commit_undo();
+                Ok(r)
+            }
             Err(e) => {
-                self.restore(backup);
+                self.rollback_undo();
                 Err(e)
             }
         }

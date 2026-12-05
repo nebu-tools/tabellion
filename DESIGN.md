@@ -1828,6 +1828,8 @@ core of a current desktop:
 | Insert 300 chapters (headings, tables, captions, references, footnotes, lists) | < 1 s |
 | `add_table` from R, a data frame of 10,000 rows by 10 columns, into the sample template | < 1 s |
 | `add_table` from R, a data frame of 20 rows by 5 columns, into a document of 500 tables | < 300 ms |
+| 500 `add_table` calls (20 rows by 6 columns, captioned) + save in one session | < 3 s |
+| 5,000 single-paragraph insertions + save in one session | < 2 s |
 
 For comparison, officer 0.7.8, the R package for Word documents, reads the
 same document with `read_docx` in 0.21 s and writes it with `print` in
@@ -1853,22 +1855,48 @@ to 74 ms into the sample template, the median of five runs
 on the same machine with the load average near 20.
 
 From R, measured with `Rscript tools/bench-r.R` on the same machine with
-the load average between 3 and 8, each the median of five runs:
+the load average near 9, each the median of five runs:
 `add_table` with a data frame of 10,000 rows by 10 columns of every column
 type (text, integers, numbers, dates, factors) into the sample template
-takes 0.51 s, and saving the result 0.29 s. One more table of 20 rows by 5
-columns with a caption into a document of 500 such tables takes 284 ms,
-and saving that document 0.23 s. Each insertion reads the views of the
-whole document again, since the edit before changed it, and copies its
-trees to put them back on an error, so 500 calls into one document cost
-64 s in all, quadratic in the number of calls.
-`cargo run --release -p nebu-docx --example tables -- samples/report-template.docx 300`
-times the same in Rust: at 300 tables a call costs about 147 ms, of
-which 87 ms are the views, 27 ms the copy, 22 ms the field update and
-11 ms the scan for free ids. Keeping the views across an insertion, by
-updating them for the blocks written, and copying only the parts an
-insertion changes, would make each call cost in proportion to what it
-writes; both are left for later.
+takes 0.55 s, and saving the result 0.33 s. With `EditSession` behind each
+R document handle, 500 calls of `add_table` (20 rows by 5 columns) into
+one document take 0.46 s (0.9 ms per table, down from 64 s before edit
+sessions); one more table into a document of 500 captioned tables takes
+2.0 ms (down from 284 ms), and saving that document takes 0.18 s.
+500 captioned 20 × 6 `add_table` calls plus `save_docx()` take 0.89 s from
+R (0.53 s in Rust `EditSession`), and 5,000 single-paragraph insertions
+plus save take 1.26 s from R (53 ms in Rust `EditSession`).
+
+### Edit sessions
+
+A document handle in R, and `nebu_docx::EditSession` in Rust, holds one
+edit session over a `Document`. The session reads the document's styles,
+numbering, bookmarks, section widths and existing ids once on the first
+insertion and updates those indices incrementally on each call. Appending
+at the end of a container (paragraphs, tables, captions, distinct images)
+finds the tail from the back in O(1) time and splices in place for a single
+anchor, so each append call's work depends on what it writes rather than on
+the size of the document
+(`view::linear::session_insert_cost_is_independent_of_document_size` checks
+that appending at 5,000 blocks costs no more than at 100). Operations that
+still scale with document size are: splicing before or after an early
+anchor in a large container (backward search and vector shift), multi-anchor
+splices in one call (full child-vector pass and child-list undo backup),
+R's non-end named placements (which read `views()` to resolve labels and
+flush pending fields), and the deferred whole-body field update pass.
+
+Caption numbers (`SEQ`) and cross-references (`REF`) are marked dirty when
+an edit touches fields, raw blocks/inlines, or labels and are updated lazily
+in one pass on `save()`, `to_bytes()`, `views()`, `flush_fields()`,
+`into_document()` or `document_mut()`. A failed call restores the document
+and the session's indices via a per-call undo record of that call's XML
+tree, package and index mutations, rather than snapshotting the whole
+document. Single-call `Document::insert` and `Document::insert_all` run as
+a one-call session and flush fields inside the same undo transaction before
+returning, so a field-flush error leaves the document unchanged.
+`tests/session.rs` verifies that repeated session insertions produce
+byte-equal output to a batch `insert_all` (including forward and backward
+captions and cross-references) and that failed calls roll back cleanly.
 
 A `tabellion bench` command is planned: it will measure each step as the
 median of several runs in one process, reading the file from disk each

@@ -19,7 +19,9 @@ use extendr_api::prelude::*;
 
 use extendr_ffi::{R_ExternalPtrProtected, R_ExternalPtrTag, R_SetExternalPtrProtected};
 use nebu_docx::content::{Align, Block, Cell, Inline, Row, Table, TableStyleDef};
-use nebu_docx::{Content, Document, Locator, Place, Revisions, TextOptions, Track, WriteOptions};
+use nebu_docx::{
+    Content, Document, EditSession, Locator, Place, Revisions, TextOptions, Track, WriteOptions,
+};
 
 // Counts what the Rust code holds, so a child R process can bound a Typst
 // evaluation; without a limit it only counts.
@@ -118,8 +120,8 @@ fn guard(f: impl FnOnce() -> Fallible<Robj>) -> Robj {
     list!(error = kind, message = message).into()
 }
 
-/// A document shared with R, behind one handle.
-pub type DocHandle = ExternalPtr<RefCell<Option<Document>>>;
+/// A document edit session shared with R, behind one handle.
+pub type DocHandle = ExternalPtr<RefCell<Option<EditSession>>>;
 
 /// Marks the `prot` slot of every handle this package makes, so that a
 /// foreign external pointer is refused before its address is touched.
@@ -131,7 +133,7 @@ fn checked_handle(obj: &Robj) -> Fallible<DocHandle> {
     }
     let tag_ok = single_threaded(|| unsafe {
         Robj::from_sexp(R_ExternalPtrTag(obj.get())).as_str()
-            == Some(std::any::type_name::<RefCell<Option<Document>>>())
+            == Some(std::any::type_name::<RefCell<Option<EditSession>>>())
     });
     let prot_ok = single_threaded(|| unsafe {
         Robj::from_sexp(R_ExternalPtrProtected(obj.get())).as_str() == Some(HANDLE_MARKER)
@@ -155,8 +157,8 @@ fn checked_handle(obj: &Robj) -> Fallible<DocHandle> {
     Ok(DocHandle::try_from(obj)?)
 }
 
-/// Runs `f` on the document behind a handle.
-fn with_doc<T>(doc: &Robj, f: impl FnOnce(&mut Document) -> Fallible<T>) -> Fallible<T> {
+/// Runs `f` on the edit session behind a handle.
+fn with_session<T>(doc: &Robj, f: impl FnOnce(&mut EditSession) -> Fallible<T>) -> Fallible<T> {
     let handle = checked_handle(doc)?;
     let mut d = handle
         .try_borrow_mut()
@@ -168,6 +170,12 @@ fn with_doc<T>(doc: &Robj, f: impl FnOnce(&mut Document) -> Fallible<T>) -> Fall
             message: "the document was closed with close_docx(); open the .docx file again".into(),
         }),
     }
+}
+
+/// Runs `f` on the underlying [`Document`] after flushing pending fields and
+/// invalidating the edit session's cached indices.
+fn with_doc<T>(doc: &Robj, f: impl FnOnce(&mut Document) -> Fallible<T>) -> Fallible<T> {
+    with_session(doc, |s| f(s.document_mut()?))
 }
 
 fn json<T: serde::Serialize>(value: &T) -> Fallible<Robj> {
@@ -212,7 +220,7 @@ fn track(author: Option<&str>, date: Option<&str>) -> Fallible<Option<Track>> {
 /// (`heading:Methods`, `label:tab-sites`, `p:1A2B3C4D`). A label spans a
 /// caption and what it captions: before puts the blocks before both,
 /// after puts them after both, and replace replaces both.
-fn places(doc: &mut Document, position: &str, locator: Option<&str>) -> Fallible<Vec<Place>> {
+fn places(doc: &mut EditSession, position: &str, locator: Option<&str>) -> Fallible<Vec<Place>> {
     if position == "end" {
         return Ok(vec![Place::End]);
     }
@@ -233,7 +241,7 @@ fn places(doc: &mut Document, position: &str, locator: Option<&str>) -> Fallible
 
 /// Inserts blocks and reports what happened as JSON.
 fn insert(
-    doc: &mut Document,
+    doc: &mut EditSession,
     content: &Content,
     position: &str,
     locator: Option<&str>,
@@ -273,7 +281,7 @@ fn insert(
 #[extendr]
 fn doc_open(path: &str) -> Robj {
     guard(|| {
-        let doc = Document::open(path)?;
+        let doc = EditSession::open(path)?;
         let handle = ExternalPtr::new(RefCell::new(Some(doc)));
         single_threaded(|| unsafe {
             R_SetExternalPtrProtected(handle.get(), Robj::from(HANDLE_MARKER).get());
@@ -298,7 +306,7 @@ fn doc_close(doc: Robj) -> Robj {
 #[extendr]
 fn doc_save(doc: Robj, path: &str) -> Robj {
     guard(|| {
-        with_doc(&doc, |d| Ok(d.save(path)?))?;
+        with_session(&doc, |d| Ok(d.save(path)?))?;
         Ok(Robj::from(true))
     })
 }
@@ -316,7 +324,7 @@ fn doc_insert(
 ) -> Robj {
     guard(|| {
         let content = Content::from_json(content.as_bytes())?;
-        json(&with_doc(&doc, |d| {
+        json(&with_session(&doc, |d| {
             insert(d, &content, position, locator, author, date, files)
         })?)
     })
@@ -479,7 +487,7 @@ fn doc_add_table(
             table.style = spec.style;
         }
         content.blocks.push(Block::Table(table));
-        json(&with_doc(&doc, |d| {
+        json(&with_session(&doc, |d| {
             insert(d, &content, position, locator, author, date, None)
         })?)
     })
@@ -536,8 +544,8 @@ fn typst_style(source: &str, file: Option<&str>, name: &str) -> Robj {
 #[extendr]
 fn doc_view(doc: Robj, name: &str) -> Robj {
     guard(|| {
-        with_doc(&doc, |d| {
-            let sha = d.sha256();
+        with_session(&doc, |d| {
+            let sha = d.document().sha256();
             let v = d.views()?;
             let value = match name {
                 "blocks" => serde_json::to_value(v.blocks()),
@@ -577,7 +585,7 @@ fn doc_text(doc: Robj, revisions: &str) -> Robj {
                 )));
             }
         };
-        with_doc(&doc, |d| {
+        with_session(&doc, |d| {
             Ok(Robj::from(d.views()?.text(&TextOptions {
                 revisions,
                 ..TextOptions::default()
@@ -801,14 +809,14 @@ extendr_module! {
 mod tests {
     use super::*;
 
-    fn sample() -> Document {
+    fn sample() -> EditSession {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let path = root
             .ancestors()
             .nth(4)
             .expect("the workspace root")
             .join("samples/report-template.docx");
-        Document::open(path).unwrap()
+        EditSession::open(path).unwrap()
     }
 
     #[test]
