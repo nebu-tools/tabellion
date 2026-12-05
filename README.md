@@ -73,9 +73,7 @@ run of it inside `w:ins`, its paragraph marks and table rows marked
 inserted, and a block it replaces kept as a tracked deletion. Tracked
 replacement of literal text works in every story but comments. Accepting
 or rejecting settles insertions, deletions and moves, paragraph marks and
-table rows, of one author or of all, and leaves a valid document. The
-engine recomputes `SEQ` and plain `REF` field results without Word; the
-other fields Word updates (DESIGN.md, "Fields") come later.
+table rows, of one author or of all, and leaves a valid document.
 
 ### Typst
 
@@ -316,7 +314,8 @@ Describe the survey sites, the counting method and the data here.
 `--timeout SECONDS` and `--max-memory MB` to bound its evaluation (exit
 status 4 and 5 when it reaches them), and `--author NAME`, which writes
 the content as a tracked insertion.
-`tabellion fields IN OUT` recomputes `SEQ` and plain `REF` results.
+`tabellion fields IN OUT` recomputes all non-layout fields (`SEQ`, `REF`,
+`NOTEREF`, `STYLEREF`, and `TOC` / Table of Figures) without Word.
 `tabellion tables FILE DIR` and `tabellion images FILE DIR` write each
 table as a CSV file and each embedded picture as a file. `tabellion accept IN OUT` and `tabellion reject IN OUT` settle tracked changes, of
 one `--author` or of all; `replace --author NAME` tracks its change.
