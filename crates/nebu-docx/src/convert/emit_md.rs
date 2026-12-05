@@ -64,7 +64,7 @@ impl MdEmitter {
                     s.eq_ignore_ascii_case("quote") || s.eq_ignore_ascii_case("block text")
                 });
                 let mut line = String::new();
-                self.emit_inlines(content, &mut line, false);
+                self.emit_paragraph_inlines(content, &mut line, false);
                 if is_quote {
                     for l in line.lines() {
                         let _ = writeln!(self.out, "> {l}");
@@ -94,7 +94,12 @@ impl MdEmitter {
                 };
                 let mut cap = String::new();
                 self.emit_inlines(caption, &mut cap, false);
-                let _ = write!(self.out, "![{cap}]({path})");
+                let dest = format_md_dest(path);
+                if let Some(title) = &image.title {
+                    let _ = write!(self.out, "![{cap}]({dest} \"{}\")", escape_md_title(title));
+                } else {
+                    let _ = write!(self.out, "![{cap}]({dest})");
+                }
                 if let Some(lbl) = label {
                     let _ = write!(self.out, "{{#{lbl}}}");
                 }
@@ -106,7 +111,17 @@ impl MdEmitter {
                     Source::Data(_) => "image.png",
                 };
                 let alt = image.alt.as_deref().unwrap_or("");
-                let _ = writeln!(self.out, "![{}]({path})", escape_md_text(alt, false));
+                let dest = format_md_dest(path);
+                if let Some(title) = &image.title {
+                    let _ = writeln!(
+                        self.out,
+                        "![{}]({dest} \"{}\")",
+                        escape_md_text(alt, false),
+                        escape_md_title(title)
+                    );
+                } else {
+                    let _ = writeln!(self.out, "![{}]({dest})", escape_md_text(alt, false));
+                }
             }
             Block::Equation { math, label } => {
                 let expr = omml_to_typst(&math.omml);
@@ -241,12 +256,82 @@ impl MdEmitter {
                     self.emit_inlines(content, &mut s, true);
                     parts.push(s);
                 }
-                _ => {
-                    parts.push(String::new());
+                Block::Heading { content, .. } => {
+                    let mut s = String::new();
+                    self.emit_inlines(content, &mut s, true);
+                    parts.push(format!("**{s}**"));
                 }
+                Block::Table(nested) => {
+                    parts.push(self.render_nested_table_html(nested));
+                }
+                Block::List(list) => {
+                    let mut items = Vec::new();
+                    for (idx, it) in list.items.iter().enumerate() {
+                        let mut s = String::new();
+                        self.emit_inlines(&it.content, &mut s, true);
+                        if list.ordered {
+                            items.push(format!("{}. {s}", idx + 1));
+                        } else {
+                            items.push(format!("- {s}"));
+                        }
+                    }
+                    parts.push(items.join("<br>"));
+                }
+                Block::Keep { id } => {
+                    parts.push(format!("<!-- tabellion:keep {id} -->"));
+                }
+                _ => {}
             }
         }
         parts.join("<br>")
+    }
+
+    fn render_nested_table_html(&mut self, table: &Table) -> String {
+        let mut html = String::from("<table>");
+        for (r_idx, row) in table.rows.iter().enumerate() {
+            html.push_str("<tr>");
+            let tag = if r_idx < table.header_rows {
+                "th"
+            } else {
+                "td"
+            };
+            for cell in &row.cells {
+                let _ = write!(html, "<{tag}");
+                if cell.column_span > 1 {
+                    let _ = write!(html, " colspan=\"{}\"", cell.column_span);
+                }
+                if cell.row_span > 1 {
+                    let _ = write!(html, " rowspan=\"{}\"", cell.row_span);
+                }
+                html.push('>');
+                html.push_str(&self.render_cell_md(cell));
+                let _ = write!(html, "</{tag}>");
+            }
+            html.push_str("</tr>");
+        }
+        html.push_str("</table>");
+        html
+    }
+
+    fn emit_paragraph_inlines(&mut self, inlines: &[Inline], out: &mut String, in_table: bool) {
+        let mut at_line_start = true;
+        for inline in inlines {
+            if at_line_start
+                && let Inline::Text { text, marks } = inline
+                && !marks.code
+                && !marks.bold
+                && !marks.italic
+                && !marks.strike
+                && !marks.superscript
+                && !marks.subscript
+            {
+                out.push_str(&escape_md_line_start(text, in_table));
+                at_line_start = false;
+                continue;
+            }
+            self.emit_inline(inline, out, in_table);
+            at_line_start = matches!(inline, Inline::LineBreak);
+        }
     }
 
     fn emit_inlines(&mut self, inlines: &[Inline], out: &mut String, in_table: bool) {
@@ -273,7 +358,8 @@ impl MdEmitter {
                 self.emit_inlines(content, &mut label_txt, in_table);
                 match target {
                     LinkTarget::Url(url) => {
-                        let _ = write!(out, "[{label_txt}]({url})");
+                        let dest = format_md_dest(url);
+                        let _ = write!(out, "[{label_txt}]({dest})");
                     }
                     LinkTarget::Label(lbl) | LinkTarget::Bookmark(lbl) => {
                         let _ = write!(out, "[{label_txt}](#{lbl})");
@@ -304,7 +390,17 @@ impl MdEmitter {
                     Source::Data(_) => "image.png",
                 };
                 let alt = image.alt.as_deref().unwrap_or("");
-                let _ = write!(out, "![{}]({path})", escape_md_text(alt, in_table));
+                let dest = format_md_dest(path);
+                if let Some(title) = &image.title {
+                    let _ = write!(
+                        out,
+                        "![{}]({dest} \"{}\")",
+                        escape_md_text(alt, in_table),
+                        escape_md_title(title)
+                    );
+                } else {
+                    let _ = write!(out, "![{}]({dest})", escape_md_text(alt, in_table));
+                }
             }
             Inline::Field { result, .. } => {
                 out.push_str(&escape_md_text(result, in_table));
@@ -358,19 +454,102 @@ fn emit_md_text(text: &str, marks: &Marks, out: &mut String, in_table: bool) {
     out.push_str(&inner);
 }
 
-fn escape_md_text(text: &str, in_table: bool) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
+fn escape_md_line_start(text: &str, in_table: bool) -> String {
+    let trimmed_start = text.trim_start_matches([' ', '\t']);
+    let leading_ws = &text[..text.len() - trimmed_start.len()];
+    if trimmed_start.starts_with('#')
+        || trimmed_start.starts_with("- ")
+        || trimmed_start.starts_with("+ ")
+        || trimmed_start.starts_with(": ")
+        || trimmed_start == "-"
+        || trimmed_start == "+"
+        || trimmed_start.starts_with("---")
+        || trimmed_start.starts_with("===")
+    {
+        let first = trimmed_start.chars().next().unwrap();
+        let mut out = String::with_capacity(text.len() + 2);
+        out.push_str(leading_ws);
+        out.push('\\');
+        out.push(first);
+        out.push_str(&escape_md_text(
+            &trimmed_start[first.len_utf8()..],
+            in_table,
+        ));
+        return out;
+    }
+    let digits = trimmed_start
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if digits > 0
+        && (trimmed_start[digits..].starts_with(". ") || trimmed_start[digits..].starts_with(") "))
+    {
+        let delim = trimmed_start.as_bytes()[digits] as char;
+        let mut out = String::with_capacity(text.len() + 2);
+        out.push_str(leading_ws);
+        out.push_str(&trimmed_start[..digits]);
+        out.push('\\');
+        out.push(delim);
+        out.push_str(&escape_md_text(&trimmed_start[digits + 1..], in_table));
+        return out;
+    }
+    escape_md_text(text, in_table)
+}
+
+fn format_md_dest(dest: &str) -> String {
+    let needs_angles = dest
+        .bytes()
+        .any(|b| b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'<' | b'>') || b < 0x20);
+    if !needs_angles {
+        return dest.to_string();
+    }
+    let mut out = String::with_capacity(dest.len() + 2);
+    out.push('<');
+    for ch in dest.chars() {
         match ch {
-            '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '~' | '^' => {
+            '\\' | '<' | '>' => {
                 out.push('\\');
                 out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('>');
+    out
+}
+
+fn escape_md_title(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    for ch in title.chars() {
+        match ch {
+            '\\' | '"' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn escape_md_text(text: &str, in_table: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev: Option<char> = None;
+    for ch in text.chars() {
+        match ch {
+            '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '~' | '^' | '$' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '@' if !prev.is_some_and(|p| p.is_alphanumeric() || p == '_') => {
+                out.push_str("\\@");
             }
             '|' if in_table => {
                 out.push_str("\\|");
             }
             _ => out.push(ch),
         }
+        prev = Some(ch);
     }
     out
 }

@@ -8,8 +8,8 @@ use crate::content::{
     Row, Source, Table, VerticalAlign,
 };
 use crate::view::{
-    self, BlockKind, CellRef, DrawingKind, NoteKind, RevisionKind, Revisions, StoryKind, StyleKind,
-    Toggle, Views,
+    self, BlockKind, DrawingKind, NoteKind, RevisionKind, Revisions, StoryKind, StyleKind, Toggle,
+    Views,
 };
 use crate::writer::Roles;
 use crate::xml::{NodeId, Tree};
@@ -67,6 +67,13 @@ pub fn extract_content(doc: &mut Document, opts: &ExtractOptions) -> Result<Cont
         None => Roles::detect(views.styles()),
     };
 
+    let para_by_node: HashMap<NodeId, &view::Paragraph> = views
+        .paragraphs()
+        .iter()
+        .filter(|p| p.location.story == StoryKind::Main)
+        .map(|p| (p.node, p))
+        .collect();
+
     let mut extractor = Extractor {
         views,
         opts,
@@ -74,6 +81,7 @@ pub fn extract_content(doc: &mut Document, opts: &ExtractOptions) -> Result<Cont
         image_bytes: &image_bytes,
         footnote_texts: &footnote_texts,
         xml_meta: &xml_meta,
+        para_by_node,
         written_images: HashMap::new(),
         used_filenames: HashSet::new(),
         image_dir_created: false,
@@ -91,14 +99,44 @@ struct MainXmlMeta {
     para_align: HashMap<NodeId, Align>,
     para_display_math: HashMap<NodeId, String>,
     para_inline_maths: HashMap<NodeId, Vec<String>>,
-    table_header_rows: HashMap<NodeId, usize>,
-    table_cell_meta: HashMap<(NodeId, usize, usize), CellXmlMeta>,
+    para_mark_deleted: HashSet<NodeId>,
+    para_mark_inserted: HashSet<NodeId>,
+    tables: HashMap<NodeId, TableXml>,
 }
 
-#[derive(Default)]
-struct CellXmlMeta {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VMerge {
+    None,
+    Restart,
+    Continue,
+}
+
+enum CellChildXml {
+    Paragraph(NodeId),
+    Table(NodeId),
+}
+
+struct CellXml {
+    col_span: usize,
+    v_merge: VMerge,
+    cell_deleted: bool,
+    cell_inserted: bool,
     vertical_align: Option<VerticalAlign>,
     shading: Option<Color>,
+    children: Vec<CellChildXml>,
+}
+
+struct RowXml {
+    is_header: bool,
+    mark_deleted: bool,
+    mark_inserted: bool,
+    cells: Vec<CellXml>,
+}
+
+struct TableXml {
+    style: Option<String>,
+    rows: Vec<RowXml>,
+    has_unrepresentable_xml: bool,
 }
 
 fn collect_main_xml_meta(doc: &mut Document, main: &str) -> Result<MainXmlMeta, Error> {
@@ -107,8 +145,9 @@ fn collect_main_xml_meta(doc: &mut Document, main: &str) -> Result<MainXmlMeta, 
         para_align: HashMap::new(),
         para_display_math: HashMap::new(),
         para_inline_maths: HashMap::new(),
-        table_header_rows: HashMap::new(),
-        table_cell_meta: HashMap::new(),
+        para_mark_deleted: HashSet::new(),
+        para_mark_inserted: HashSet::new(),
+        tables: HashMap::new(),
     };
 
     let Some(body) = tree.child(tree.root_element(), Some(W), "body")? else {
@@ -133,7 +172,9 @@ fn collect_xml_in_container(
         }
         match name.local {
             "p" => collect_para_xml(tree, child, meta)?,
-            "tbl" => collect_table_xml(tree, child, meta)?,
+            "tbl" => {
+                let _ = collect_table_xml(tree, child, meta)?;
+            }
             _ => {}
         }
     }
@@ -141,19 +182,32 @@ fn collect_xml_in_container(
 }
 
 fn collect_para_xml(tree: &Tree, p: NodeId, meta: &mut MainXmlMeta) -> Result<(), Error> {
-    if let Some(ppr) = tree.child(p, Some(W), "pPr")?
-        && let Some(jc) = tree.child(ppr, Some(W), "jc")?
-        && let Some(val) = tree.attribute(jc, Some(W), "val")?
-    {
-        let align = match val.as_ref() {
-            "left" | "start" => Some(Align::Left),
-            "center" => Some(Align::Center),
-            "right" | "end" => Some(Align::Right),
-            "both" | "distribute" => Some(Align::Justify),
-            _ => None,
-        };
-        if let Some(a) = align {
-            meta.para_align.insert(p, a);
+    if let Some(ppr) = tree.child(p, Some(W), "pPr")? {
+        if let Some(jc) = tree.child(ppr, Some(W), "jc")?
+            && let Some(val) = tree.attribute(jc, Some(W), "val")?
+        {
+            let align = match val.as_ref() {
+                "left" | "start" => Some(Align::Left),
+                "center" => Some(Align::Center),
+                "right" | "end" => Some(Align::Right),
+                "both" | "distribute" => Some(Align::Justify),
+                _ => None,
+            };
+            if let Some(a) = align {
+                meta.para_align.insert(p, a);
+            }
+        }
+        if let Some(rpr) = tree.child(ppr, Some(W), "rPr")? {
+            if tree.child(rpr, Some(W), "del")?.is_some()
+                || tree.child(rpr, Some(W), "moveFrom")?.is_some()
+            {
+                meta.para_mark_deleted.insert(p);
+            }
+            if tree.child(rpr, Some(W), "ins")?.is_some()
+                || tree.child(rpr, Some(W), "moveTo")?.is_some()
+            {
+                meta.para_mark_inserted.insert(p);
+            }
         }
     }
 
@@ -182,62 +236,96 @@ fn collect_para_xml(tree: &Tree, p: NodeId, meta: &mut MainXmlMeta) -> Result<()
     Ok(())
 }
 
-fn collect_table_xml(tree: &Tree, tbl: NodeId, meta: &mut MainXmlMeta) -> Result<(), Error> {
-    let mut header_rows = 0usize;
-    let mut counting_headers = true;
-    let mut row_idx = 0usize;
+fn collect_table_xml(tree: &Tree, tbl: NodeId, meta: &mut MainXmlMeta) -> Result<bool, Error> {
+    let style = if let Some(tbl_pr) = tree.child(tbl, Some(W), "tblPr")?
+        && let Some(ts) = tree.child(tbl_pr, Some(W), "tblStyle")?
+    {
+        tree.attribute(ts, Some(W), "val")?.map(|v| v.into_owned())
+    } else {
+        None
+    };
+
+    let mut rows = Vec::new();
+    let mut has_unrepresentable_xml = false;
 
     for ch in tree.children(tbl)? {
         let Some(name) = tree.name(ch)? else {
             continue;
         };
-        if name.namespace != Some(W) || name.local != "tr" {
+        if name.namespace != Some(W) {
             continue;
         }
-        let is_header = if let Some(trpr) = tree.child(ch, Some(W), "trPr")? {
+        if matches!(name.local, "sdt" | "customXml") {
+            has_unrepresentable_xml = true;
+            continue;
+        }
+        if name.local != "tr" {
+            continue;
+        }
+
+        let mut is_header = false;
+        let mut mark_deleted = false;
+        let mut mark_inserted = false;
+        if let Some(trpr) = tree.child(ch, Some(W), "trPr")? {
             if let Some(th) = tree.child(trpr, Some(W), "tblHeader")? {
-                match tree.attribute(th, Some(W), "val")? {
+                is_header = match tree.attribute(th, Some(W), "val")? {
                     None => true,
                     Some(v) => {
                         !(v == "0"
                             || v.eq_ignore_ascii_case("false")
                             || v.eq_ignore_ascii_case("off"))
                     }
-                }
-            } else {
-                false
+                };
             }
-        } else {
-            false
-        };
-        if counting_headers && is_header {
-            header_rows += 1;
-        } else {
-            counting_headers = false;
+            mark_deleted = tree.child(trpr, Some(W), "del")?.is_some()
+                || tree.child(trpr, Some(W), "moveFrom")?.is_some();
+            mark_inserted = tree.child(trpr, Some(W), "ins")?.is_some()
+                || tree.child(trpr, Some(W), "moveTo")?.is_some();
         }
 
-        let mut col_idx = 0usize;
+        let mut cells = Vec::new();
         for tc in tree.children(ch)? {
             let Some(tcn) = tree.name(tc)? else {
                 continue;
             };
-            if tcn.namespace != Some(W) || tcn.local != "tc" {
+            if tcn.namespace != Some(W) {
                 continue;
             }
-            let mut cm = CellXmlMeta::default();
-            let mut span = 1usize;
+            if matches!(tcn.local, "sdt" | "customXml") {
+                has_unrepresentable_xml = true;
+                continue;
+            }
+            if tcn.local != "tc" {
+                continue;
+            }
+
+            let mut col_span = 1usize;
+            let mut v_merge = VMerge::None;
+            let mut cell_deleted = false;
+            let mut cell_inserted = false;
+            let mut vertical_align = None;
+            let mut shading = None;
+
             if let Some(tcpr) = tree.child(tc, Some(W), "tcPr")? {
                 if let Some(gs) = tree.child(tcpr, Some(W), "gridSpan")?
                     && let Some(v) = tree.attribute(gs, Some(W), "val")?
                     && let Ok(n) = v.parse::<usize>()
                     && n > 0
                 {
-                    span = n;
+                    col_span = n;
                 }
+                if let Some(vm) = tree.child(tcpr, Some(W), "vMerge")? {
+                    v_merge = match tree.attribute(vm, Some(W), "val")? {
+                        Some(v) if v.eq_ignore_ascii_case("restart") => VMerge::Restart,
+                        _ => VMerge::Continue,
+                    };
+                }
+                cell_deleted = tree.child(tcpr, Some(W), "cellDel")?.is_some();
+                cell_inserted = tree.child(tcpr, Some(W), "cellIns")?.is_some();
                 if let Some(va) = tree.child(tcpr, Some(W), "vAlign")?
                     && let Some(v) = tree.attribute(va, Some(W), "val")?
                 {
-                    cm.vertical_align = match v.as_ref() {
+                    vertical_align = match v.as_ref() {
                         "top" => Some(VerticalAlign::Top),
                         "center" => Some(VerticalAlign::Center),
                         "bottom" => Some(VerticalAlign::Bottom),
@@ -249,20 +337,64 @@ fn collect_table_xml(tree: &Tree, tbl: NodeId, meta: &mut MainXmlMeta) -> Result
                     && !fill.eq_ignore_ascii_case("auto")
                     && let Ok(c) = Color::new(&fill)
                 {
-                    cm.shading = Some(c);
+                    shading = Some(c);
                 }
             }
-            meta.table_cell_meta.insert((tbl, row_idx, col_idx), cm);
-            collect_xml_in_container(tree, tc, meta)?;
-            col_idx += span;
+
+            let mut children = Vec::new();
+            for item in tree.children(tc)? {
+                let Some(inm) = tree.name(item)? else {
+                    continue;
+                };
+                if inm.namespace != Some(W) {
+                    continue;
+                }
+                match inm.local {
+                    "p" => {
+                        collect_para_xml(tree, item, meta)?;
+                        children.push(CellChildXml::Paragraph(item));
+                    }
+                    "tbl" => {
+                        if collect_table_xml(tree, item, meta)? {
+                            has_unrepresentable_xml = true;
+                        }
+                        children.push(CellChildXml::Table(item));
+                    }
+                    "sdt" | "customXml" => {
+                        has_unrepresentable_xml = true;
+                    }
+                    _ => {}
+                }
+            }
+
+            cells.push(CellXml {
+                col_span,
+                v_merge,
+                cell_deleted,
+                cell_inserted,
+                vertical_align,
+                shading,
+                children,
+            });
         }
-        row_idx += 1;
+
+        rows.push(RowXml {
+            is_header,
+            mark_deleted,
+            mark_inserted,
+            cells,
+        });
     }
 
-    if header_rows > 0 {
-        meta.table_header_rows.insert(tbl, header_rows);
-    }
-    Ok(())
+    meta.tables.insert(
+        tbl,
+        TableXml {
+            style,
+            rows,
+            has_unrepresentable_xml,
+        },
+    );
+    Ok(has_unrepresentable_xml)
 }
 
 struct Extractor<'a> {
@@ -272,6 +404,7 @@ struct Extractor<'a> {
     image_bytes: &'a ExtractedImageMap,
     footnote_texts: &'a HashMap<String, String>,
     xml_meta: &'a MainXmlMeta,
+    para_by_node: HashMap<NodeId, &'a view::Paragraph>,
     written_images: HashMap<usize, String>,
     used_filenames: HashSet<String>,
     image_dir_created: bool,
@@ -311,8 +444,10 @@ impl<'a> Extractor<'a> {
                 }
                 BlockKind::Paragraph => {
                     // Check if paragraph holds unrepresentable objects (text boxes, charts,
-                    // shapes, inline content controls, OLE objects, etc.).
-                    if is_unrepresentable_paragraph(&blk.content) {
+                    // shapes, inline content controls, OLE objects, unsupported OMML, etc.).
+                    if is_unrepresentable_paragraph(&blk.content)
+                        || self.para_has_unrepresentable_math(blk.node)
+                    {
                         out.push(Block::Keep {
                             id: blk.id.to_string(),
                         });
@@ -322,17 +457,20 @@ impl<'a> Extractor<'a> {
 
                     // Check if this is a list item run.
                     if blk.numbering.is_some() && blk.level.is_none() {
-                        let (list, next_i) = self.extract_list(blocks, i)?;
-                        out.push(Block::List(list));
+                        let (lists, next_i) = self.extract_list(blocks, i)?;
+                        for list in lists {
+                            out.push(Block::List(list));
+                        }
                         i = next_i;
                         continue;
                     }
 
-                    // Check if this is a table caption immediately preceding a table.
+                    // Check if this is a table caption immediately preceding a representable table.
                     if let Some(cap) = self.try_parse_caption(blk)?
                         && cap.kind == CaptionKind::Table
                         && i + 1 < blocks.len()
                         && blocks[i + 1].kind == BlockKind::Table
+                        && !self.table_has_unrepresentable(blocks[i + 1].node)
                     {
                         let mut tbl = self.extract_table(&blocks[i + 1])?;
                         tbl.caption = Some(cap.caption);
@@ -378,14 +516,64 @@ impl<'a> Extractor<'a> {
                         continue;
                     }
 
+                    // If this paragraph's mark is removed under the active revision view
+                    // (e.g. `w:pPr/w:rPr/w:del` under Accepted, or `w:ins` under Rejected),
+                    // join it with the following paragraph(s) until a surviving mark.
+                    if self.para_mark_removed(blk.node) {
+                        let mut merged_inlines =
+                            self.extract_inlines(&blk.content, blk.node, false)?;
+                        let mut end_i = i;
+                        while end_i + 1 < blocks.len()
+                            && blocks[end_i + 1].kind == BlockKind::Paragraph
+                            && !is_unrepresentable_paragraph(&blocks[end_i + 1].content)
+                        {
+                            end_i += 1;
+                            let next_blk = &blocks[end_i];
+                            let next_inlines =
+                                self.extract_inlines(&next_blk.content, next_blk.node, false)?;
+                            extend_inlines_coalesced(&mut merged_inlines, next_inlines);
+                            if !self.para_mark_removed(next_blk.node) {
+                                break;
+                            }
+                        }
+                        let tail = &blocks[end_i];
+                        if let Some(level) = tail.level {
+                            let label = find_ref_label(&tail.content);
+                            out.push(Block::Heading {
+                                level: level.clamp(1, 9),
+                                content: merged_inlines,
+                                label,
+                            });
+                        } else {
+                            let style = self.paragraph_style_name(
+                                tail.style.as_deref(),
+                                tail.style_name.as_deref(),
+                            );
+                            let align = self.xml_meta.para_align.get(&tail.node).copied();
+                            out.push(Block::Paragraph {
+                                style,
+                                align,
+                                content: merged_inlines,
+                            });
+                        }
+                        i = end_i + 1;
+                        continue;
+                    }
+
                     if let Some(b) = self.extract_paragraph_block(blk)? {
                         out.push(b);
                     }
                     i += 1;
                 }
                 BlockKind::Table => {
-                    let tbl = self.extract_table(blk)?;
-                    out.push(Block::Table(tbl));
+                    if self.table_has_unrepresentable(blk.node) {
+                        out.push(Block::Keep {
+                            id: blk.id.to_string(),
+                        });
+                    } else {
+                        let tbl = self.extract_table(blk)?;
+                        out.push(Block::Table(tbl));
+                    }
                     i += 1;
                 }
             }
@@ -629,7 +817,7 @@ impl<'a> Extractor<'a> {
         &mut self,
         blocks: &[view::Block],
         start: usize,
-    ) -> Result<(List, usize), Error> {
+    ) -> Result<(Vec<List>, usize), Error> {
         let mut flat: Vec<(u8, bool, Vec<Inline>)> = Vec::new();
         let mut i = start;
         let first_ordered = self.is_ordered_numbering(blocks[start].numbering.as_ref());
@@ -655,10 +843,13 @@ impl<'a> Extractor<'a> {
             i += 1;
         }
 
+        let mut lists = Vec::new();
         let mut pos = 0;
-        let min_lvl = flat.first().map(|f| f.0).unwrap_or(0);
-        let list = build_nested_list(&flat, &mut pos, min_lvl);
-        Ok((list, i))
+        while pos < flat.len() {
+            let min_lvl = flat[pos].0;
+            lists.push(build_nested_list(&flat, &mut pos, min_lvl));
+        }
+        Ok((lists, i))
     }
 
     fn is_ordered_numbering(&self, num: Option<&view::NumberingRef>) -> bool {
@@ -683,103 +874,158 @@ impl<'a> Extractor<'a> {
             .is_some_and(|f| f.eq_ignore_ascii_case("bullet"))
     }
 
-    fn extract_table(&mut self, blk: &view::Block) -> Result<Table, Error> {
-        let tbl_view = self
-            .views
-            .tables()
-            .iter()
-            .find(|t| t.id == Some(blk.id))
-            .ok_or_else(|| Error::Invalid(format!("table view not found for {}", blk.id)))?;
-
-        self.extract_table_from_view(tbl_view, Some(blk.node))
+    fn para_has_unrepresentable_math(&self, node: NodeId) -> bool {
+        if let Some(omml) = self.xml_meta.para_display_math.get(&node)
+            && super::emit_typst::try_omml_to_typst(omml).is_none()
+        {
+            return true;
+        }
+        if let Some(maths) = self.xml_meta.para_inline_maths.get(&node)
+            && maths
+                .iter()
+                .any(|omml| super::emit_typst::try_omml_to_typst(omml).is_none())
+        {
+            return true;
+        }
+        false
     }
 
-    fn extract_table_from_view(
-        &mut self,
-        tbl: &view::Table,
-        tbl_node: Option<NodeId>,
-    ) -> Result<Table, Error> {
-        let mut rows: Vec<Row> = (0..tbl.row_count)
-            .map(|_| Row { cells: Vec::new() })
-            .collect();
+    fn para_mark_removed(&self, node: NodeId) -> bool {
+        match self.opts.revisions {
+            Revisions::Accepted => self.xml_meta.para_mark_deleted.contains(&node),
+            Revisions::Rejected => self.xml_meta.para_mark_inserted.contains(&node),
+            Revisions::Current => false,
+        }
+    }
 
-        // Group cells by starting row in reading order.
-        for cell in &tbl.cells {
-            if cell.row >= rows.len() {
+    fn row_included(&self, row: &RowXml) -> bool {
+        match self.opts.revisions {
+            Revisions::Accepted => !row.mark_deleted,
+            Revisions::Rejected => !row.mark_inserted,
+            Revisions::Current => true,
+        }
+    }
+
+    fn cell_included(&self, cell: &CellXml) -> bool {
+        match self.opts.revisions {
+            Revisions::Accepted => !cell.cell_deleted,
+            Revisions::Rejected => !cell.cell_inserted,
+            Revisions::Current => true,
+        }
+    }
+
+    fn table_has_unrepresentable(&self, tbl_node: NodeId) -> bool {
+        let Some(tbl_xml) = self.xml_meta.tables.get(&tbl_node) else {
+            return false;
+        };
+        if tbl_xml.has_unrepresentable_xml {
+            return true;
+        }
+        for row in &tbl_xml.rows {
+            for cell in &row.cells {
+                for ch in &cell.children {
+                    match ch {
+                        CellChildXml::Paragraph(p_node) => {
+                            if let Some(p) = self.para_by_node.get(p_node)
+                                && is_unrepresentable_paragraph(&p.content)
+                            {
+                                return true;
+                            }
+                        }
+                        CellChildXml::Table(nested) => {
+                            if self.table_has_unrepresentable(*nested) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn extract_table(&mut self, blk: &view::Block) -> Result<Table, Error> {
+        self.extract_table_xml(blk.node)
+    }
+
+    fn extract_table_xml(&mut self, tbl_node: NodeId) -> Result<Table, Error> {
+        let tbl_xml = self
+            .xml_meta
+            .tables
+            .get(&tbl_node)
+            .ok_or_else(|| Error::Invalid("table XML metadata not found".into()))?;
+
+        let mut rows: Vec<Row> = Vec::new();
+        let mut header_rows = 0usize;
+        let mut counting_headers = true;
+        // Maps logical column index -> (row_idx, cell_idx) of an open vertical merge.
+        let mut active_vmerge: HashMap<usize, (usize, usize)> = HashMap::new();
+
+        for row_xml in &tbl_xml.rows {
+            if !self.row_included(row_xml) {
                 continue;
             }
-            let cell_ref = CellRef {
-                table: tbl.index,
-                row: cell.row,
-                column: cell.column,
-            };
-
-            let mut cell_blocks: Vec<Block> = Vec::new();
-            for p in self.views.paragraphs() {
-                if p.cell == Some(cell_ref) && p.location.story == StoryKind::Main {
-                    let inlines = self.extract_inlines(&p.content, p.node, false)?;
-                    let align = self.xml_meta.para_align.get(&p.node).copied();
-                    let style =
-                        self.paragraph_style_name(p.style.as_deref(), p.style_name.as_deref());
-                    cell_blocks.push(Block::Paragraph {
-                        style,
-                        align,
-                        content: inlines,
-                    });
-                }
-            }
-            // Append any nested tables in this cell.
-            for &nested_idx in &cell.tables {
-                if let Some(nested) = self.views.tables().get(nested_idx) {
-                    let nested_tbl = self.extract_table_from_view(nested, None)?;
-                    cell_blocks.push(Block::Table(nested_tbl));
-                }
-            }
-
-            if cell_blocks.is_empty() {
-                cell_blocks.push(Block::Paragraph {
-                    style: None,
-                    align: None,
-                    content: if cell.text.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![Inline::text(&cell.text)]
-                    },
-                });
-            }
-
-            // Lift uniform paragraph alignment to cell alignment if all paragraphs agree.
-            let cell_align = if cell_blocks.len() == 1
-                && let Block::Paragraph { align: Some(a), .. } = &cell_blocks[0]
-            {
-                Some(*a)
+            if counting_headers && row_xml.is_header {
+                header_rows += 1;
             } else {
-                None
-            };
+                counting_headers = false;
+            }
 
-            let xml_cell = tbl_node.and_then(|tn| {
-                self.xml_meta
-                    .table_cell_meta
-                    .get(&(tn, cell.row, cell.column))
-            });
+            let r_idx = rows.len();
+            let mut row_cells: Vec<Cell> = Vec::new();
+            let mut col = 0usize;
+            let mut incremented: HashSet<(usize, usize)> = HashSet::new();
 
-            rows[cell.row].cells.push(Cell {
-                content: cell_blocks,
-                row_span: cell.row_span.max(1),
-                column_span: cell.column_span.max(1),
-                align: cell_align,
-                vertical_align: xml_cell.and_then(|m| m.vertical_align),
-                shading: xml_cell.and_then(|m| m.shading.clone()),
-                borders: None,
-            });
+            for cell_xml in &row_xml.cells {
+                if !self.cell_included(cell_xml) {
+                    continue;
+                }
+                let span = cell_xml.col_span.max(1);
+                if cell_xml.v_merge == VMerge::Continue {
+                    if let Some(&origin) = active_vmerge.get(&col)
+                        && incremented.insert(origin)
+                    {
+                        rows[origin.0].cells[origin.1].row_span += 1;
+                    }
+                    col += span;
+                    continue;
+                }
+
+                let cell_blocks = self.extract_cell_blocks(&cell_xml.children)?;
+
+                let cell_align = if cell_blocks.len() == 1
+                    && let Block::Paragraph { align: Some(a), .. } = &cell_blocks[0]
+                {
+                    Some(*a)
+                } else {
+                    None
+                };
+
+                let c_idx = row_cells.len();
+                row_cells.push(Cell {
+                    content: cell_blocks,
+                    row_span: 1,
+                    column_span: span,
+                    align: cell_align,
+                    vertical_align: cell_xml.vertical_align,
+                    shading: cell_xml.shading.clone(),
+                    borders: None,
+                });
+
+                for c in col..col + span {
+                    if cell_xml.v_merge == VMerge::Restart {
+                        active_vmerge.insert(c, (r_idx, c_idx));
+                    } else {
+                        active_vmerge.remove(&c);
+                    }
+                }
+                col += span;
+            }
+
+            rows.push(Row { cells: row_cells });
         }
 
-        let header_rows = tbl_node
-            .and_then(|tn| self.xml_meta.table_header_rows.get(&tn).copied())
-            .unwrap_or(0)
-            .min(rows.len());
-
-        let style = tbl.style.as_deref().map(|sid| {
+        let style = tbl_xml.style.as_deref().map(|sid| {
             self.views
                 .styles()
                 .find_of(StyleKind::Table, sid)
@@ -787,6 +1033,7 @@ impl<'a> Extractor<'a> {
                 .unwrap_or_else(|| sid.to_string())
         });
 
+        let header_rows = header_rows.min(rows.len());
         Ok(Table {
             rows,
             header_rows,
@@ -796,6 +1043,66 @@ impl<'a> Extractor<'a> {
             caption: None,
             label: None,
         })
+    }
+
+    fn extract_cell_blocks(&mut self, children: &[CellChildXml]) -> Result<Vec<Block>, Error> {
+        let mut cell_blocks: Vec<Block> = Vec::new();
+        let mut idx = 0usize;
+        while idx < children.len() {
+            match &children[idx] {
+                CellChildXml::Paragraph(p_node) => {
+                    if let Some(&p) = self.para_by_node.get(p_node) {
+                        let mut inlines = self.extract_inlines(&p.content, p.node, false)?;
+                        let mut end_idx = idx;
+                        while self.para_mark_removed(*p_node)
+                            && end_idx + 1 < children.len()
+                            && let CellChildXml::Paragraph(next_node) = children[end_idx + 1]
+                            && let Some(&next_p) = self.para_by_node.get(&next_node)
+                        {
+                            end_idx += 1;
+                            let next_inlines =
+                                self.extract_inlines(&next_p.content, next_p.node, false)?;
+                            extend_inlines_coalesced(&mut inlines, next_inlines);
+                            if !self.para_mark_removed(next_node) {
+                                break;
+                            }
+                        }
+                        let tail_node = match children[end_idx] {
+                            CellChildXml::Paragraph(n) => n,
+                            CellChildXml::Table(_) => *p_node,
+                        };
+                        let tail_p = self.para_by_node.get(&tail_node).copied().unwrap_or(p);
+                        let align = self.xml_meta.para_align.get(&tail_node).copied();
+                        let style = self.paragraph_style_name(
+                            tail_p.style.as_deref(),
+                            tail_p.style_name.as_deref(),
+                        );
+                        cell_blocks.push(Block::Paragraph {
+                            style,
+                            align,
+                            content: inlines,
+                        });
+                        idx = end_idx + 1;
+                    } else {
+                        idx += 1;
+                    }
+                }
+                CellChildXml::Table(nested_node) => {
+                    let nested_tbl = self.extract_table_xml(*nested_node)?;
+                    cell_blocks.push(Block::Table(nested_tbl));
+                    idx += 1;
+                }
+            }
+        }
+
+        if cell_blocks.is_empty() {
+            cell_blocks.push(Block::Paragraph {
+                style: None,
+                align: None,
+                content: Vec::new(),
+            });
+        }
+        Ok(cell_blocks)
     }
 
     fn extract_inlines(
@@ -1366,16 +1673,32 @@ fn push_inline_text(out: &mut Vec<Inline>, text: &str, marks: Marks) {
     }
 }
 
+fn extend_inlines_coalesced(dst: &mut Vec<Inline>, src: Vec<Inline>) {
+    for item in src {
+        if let Inline::Text { text, marks } = item {
+            push_inline_text(dst, &text, marks);
+        } else {
+            dst.push(item);
+        }
+    }
+}
+
 fn build_nested_list(flat: &[(u8, bool, Vec<Inline>)], pos: &mut usize, level: u8) -> List {
     let ordered = flat.get(*pos).is_some_and(|f| f.1);
     let mut items: Vec<ListItem> = Vec::new();
 
     while *pos < flat.len() {
-        let (lvl, _, _) = &flat[*pos];
+        let (lvl, item_ordered, _) = &flat[*pos];
         if *lvl < level {
             break;
         }
+        if *lvl == level && *item_ordered != ordered {
+            break;
+        }
         if *lvl > level {
+            if items.last().is_some_and(|last| last.list.is_some()) {
+                break;
+            }
             let sub = build_nested_list(flat, pos, *lvl);
             if let Some(last) = items.last_mut() {
                 last.list = Some(Box::new(sub));

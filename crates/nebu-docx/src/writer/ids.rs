@@ -117,6 +117,33 @@ impl Ids {
         }
     }
 
+    /// Reserves an existing paragraph id if not already used. Returns `true`
+    /// if the id was free and is now reserved, `false` on collision.
+    pub fn reserve_para(&mut self, val: u32) -> bool {
+        if val != 0 && self.para.insert(val) {
+            if self.recording {
+                self.added_para.push(val);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Reserves an existing revision id if not already used. Returns `true`
+    /// if the id was free and is now reserved, `false` on collision.
+    pub fn reserve_revision(&mut self, val: u64) -> bool {
+        if self.used_revision.insert(val) {
+            self.next_revision = self.next_revision.max(val);
+            if self.recording {
+                self.added_revision.push(val);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     /// A bookmark id no part uses.
     pub fn bookmark(&mut self) -> u64 {
         self.next_bookmark += 1;

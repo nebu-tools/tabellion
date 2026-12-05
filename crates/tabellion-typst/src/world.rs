@@ -97,6 +97,54 @@ static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
     lib.global
         .scope_mut()
         .define("keep", typst_library::foundations::Func::from(leaked));
+
+    let styled_fn = typst_library::foundations::NativeFuncData {
+        function: typst_library::foundations::NativeFuncPtr(&|_, _, args| {
+            let style: ecow::EcoString = args.expect("style name")?;
+            let kind: Option<ecow::EcoString> = args.named("kind")?;
+            let body: typst_library::foundations::Content = args.expect("body")?;
+            args.clone().finish()?;
+            let mut dict = typst_library::foundations::Dict::new();
+            dict.insert(
+                "tabellion-style".into(),
+                typst_library::foundations::Value::Str(style.into()),
+            );
+            if let Some(k) = kind {
+                dict.insert(
+                    "kind".into(),
+                    typst_library::foundations::Value::Str(k.into()),
+                );
+            }
+            let marker = typst_library::introspection::MetadataElem::new(
+                typst_library::foundations::Value::Dict(dict),
+            )
+            .pack()
+            .labelled(
+                typst_library::foundations::Label::new(typst_utils::PicoStr::intern(
+                    "tabellion-style",
+                ))
+                .expect("valid style marker label"),
+            );
+            Ok(typst_library::foundations::Value::Content(
+                typst_library::foundations::Content::sequence([marker, body]),
+            ))
+        }),
+        name: "styled",
+        title: "Styled",
+        docs: "Attach a Word paragraph or table style name (and optional pack kind) to a block.",
+        def_site: None,
+        keywords: &[],
+        contextual: false,
+        scope: LazyLock::new(&typst_library::foundations::Scope::new),
+        params: LazyLock::new(&Vec::new),
+        returns: LazyLock::new(&|| typst_library::foundations::CastInfo::Any),
+    };
+    let leaked_styled: &'static typst_library::foundations::NativeFuncData =
+        Box::leak(Box::new(styled_fn));
+    lib.global.scope_mut().define(
+        "styled",
+        typst_library::foundations::Func::from(leaked_styled),
+    );
     LazyHash::new(lib)
 });
 

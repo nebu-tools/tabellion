@@ -257,9 +257,11 @@ impl MdParser<'_> {
 
                 // Unordered or ordered list
                 if parse_list_item(line).is_some() {
-                    let (list, next_i) = this.parse_list(lines, i)?;
-                    this.count_item()?;
-                    blocks.push(Block::List(list));
+                    let (lists, next_i) = this.parse_list(lines, i)?;
+                    for list in lists {
+                        this.count_item()?;
+                        blocks.push(Block::List(list));
+                    }
                     i = next_i;
                     continue;
                 }
@@ -336,14 +338,14 @@ impl MdParser<'_> {
             return Ok(None);
         }
         let (body, label) = strip_trailing_label(trimmed);
-        let Some((alt, path, rest)) = parse_image_at(body) else {
+        let Some((alt, path, title, rest)) = parse_image_at(body) else {
             return Ok(None);
         };
         if !rest.trim().is_empty() {
             return Ok(None);
         }
         let image = Image {
-            source: Source::File(path.to_string()),
+            source: Source::File(path),
             fallback: None,
             width: None,
             height: None,
@@ -352,7 +354,7 @@ impl MdParser<'_> {
             } else {
                 Some(alt.to_string())
             },
-            title: None,
+            title,
         };
         if !alt.is_empty() || label.is_some() {
             let caption = self.parse_inlines(alt, &Marks::default())?;
@@ -447,7 +449,7 @@ impl MdParser<'_> {
         Ok(Row { cells: row_cells })
     }
 
-    fn parse_list(&mut self, lines: &[&str], start: usize) -> Result<(List, usize), Error> {
+    fn parse_list(&mut self, lines: &[&str], start: usize) -> Result<(Vec<List>, usize), Error> {
         let mut flat: Vec<(usize, bool, Vec<Inline>)> = Vec::new();
         let first = parse_list_item(lines[start]).expect("checked by caller");
         let base_indent = first.indent;
@@ -471,9 +473,14 @@ impl MdParser<'_> {
             i += 1;
         }
 
+        let mut lists = Vec::new();
         let mut pos = 0;
-        let list = build_md_list(&flat, &mut pos, base_indent, 0, self.limits.max_depth)?;
-        Ok((list, i))
+        while pos < flat.len() {
+            let cur_indent = flat[pos].0;
+            let list = build_md_list(&flat, &mut pos, cur_indent, 0, self.limits.max_depth)?;
+            lists.push(list);
+        }
+        Ok((lists, i))
     }
 
     fn parse_inlines(&mut self, input: &str, marks: &Marks) -> Result<Vec<Inline>, Error> {
@@ -495,12 +502,26 @@ impl MdParser<'_> {
                     }
                 }
 
-                // Inline code (`...` or ``...``)
+                // Inline code (`...` or ``...``): closing backtick run must have
+                // exact length `ticks` (never a prefix of a longer run).
                 if bytes[i] == b'`' {
                     let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-                    let delim = &input[i..i + ticks];
-                    if let Some(rel_end) = input[i + ticks..].find(delim) {
-                        let code_raw = &input[i + ticks..i + ticks + rel_end];
+                    let mut j = i + ticks;
+                    let mut found_end = None;
+                    while j < bytes.len() {
+                        if bytes[j] == b'`' {
+                            let run = bytes[j..].iter().take_while(|&&b| b == b'`').count();
+                            if run == ticks {
+                                found_end = Some(j);
+                                break;
+                            }
+                            j += run;
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    if let Some(end_idx) = found_end {
+                        let code_raw = &input[i + ticks..end_idx];
                         let code = if code_raw.len() >= 2
                             && code_raw.starts_with(' ')
                             && code_raw.ends_with(' ')
@@ -513,20 +534,24 @@ impl MdParser<'_> {
                         let mut m = marks.clone();
                         m.code = true;
                         push_text_coalesced(&mut out, code, m);
-                        i += ticks + rel_end + ticks;
+                        i = end_idx + ticks;
                         continue;
                     }
+                    // No matching closing run: emit all `ticks` literal backticks.
+                    push_text_coalesced(&mut out, &input[i..i + ticks], marks.clone());
+                    i += ticks;
+                    continue;
                 }
 
-                // Inline image: `![alt](path)`
+                // Inline image: `![alt](path "title")`
                 if input[i..].starts_with("![")
-                    && let Some((alt, path, rest)) = parse_image_at(&input[i..])
+                    && let Some((alt, path, title, rest)) = parse_image_at(&input[i..])
                 {
                     this.count_item()?;
                     let consumed = input[i..].len() - rest.len();
                     out.push(Inline::Image {
                         image: Image {
-                            source: Source::File(path.to_string()),
+                            source: Source::File(path),
                             fallback: None,
                             width: None,
                             height: None,
@@ -535,7 +560,7 @@ impl MdParser<'_> {
                             } else {
                                 Some(alt.to_string())
                             },
-                            title: None,
+                            title,
                         },
                     });
                     i += consumed;
@@ -592,7 +617,7 @@ impl MdParser<'_> {
                     let target = if let Some(lbl) = target_part.strip_prefix('#') {
                         LinkTarget::Label(lbl.to_string())
                     } else {
-                        LinkTarget::Url(target_part.to_string())
+                        LinkTarget::Url(target_part)
                     };
                     out.push(Inline::Link {
                         target,
@@ -933,11 +958,17 @@ fn build_md_list(
     let ordered = flat.get(*pos).is_some_and(|f| f.1);
     let mut items: Vec<ListItem> = Vec::new();
     while *pos < flat.len() {
-        let (ind, _, _) = &flat[*pos];
+        let (ind, item_ordered, _) = &flat[*pos];
         if *ind < indent {
             break;
         }
+        if *ind == indent && *item_ordered != ordered {
+            break;
+        }
         if *ind > indent {
+            if items.last().is_some_and(|last| last.list.is_some()) {
+                break;
+            }
             let sub = build_md_list(flat, pos, *ind, depth + 1, max_depth)?;
             if let Some(last) = items.last_mut() {
                 last.list = Some(Box::new(sub));
@@ -967,28 +998,154 @@ fn build_md_list(
     Ok(List { ordered, items })
 }
 
-fn parse_image_at(s: &str) -> Option<(&str, &str, &str)> {
+/// Parses `(destination [title])` starting immediately after the opening `(`.
+/// Supports angle-bracket destinations `<...>`, balanced parentheses in bare
+/// destinations, backslash-escaped punctuation, and optional `"..."`, `'...'`,
+/// or `(...)` titles. Returns `(destination, title, bytes_consumed_including_close_paren)`.
+fn parse_dest_and_title(after_open_paren: &str) -> Option<(String, Option<String>, usize)> {
+    let bytes = after_open_paren.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= bytes.len() {
+        return None;
+    }
+
+    let mut dest = String::new();
+    if bytes[i] == b'<' {
+        i += 1;
+        let mut closed = false;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                let next = after_open_paren[i + 1..].chars().next()?;
+                if next.is_ascii_punctuation() {
+                    dest.push(next);
+                    i += 1 + next.len_utf8();
+                    continue;
+                }
+            }
+            if bytes[i] == b'>' {
+                i += 1;
+                closed = true;
+                break;
+            }
+            if bytes[i] == b'\n' || bytes[i] == b'<' {
+                return None;
+            }
+            let ch = after_open_paren[i..].chars().next()?;
+            dest.push(ch);
+            i += ch.len_utf8();
+        }
+        if !closed {
+            return None;
+        }
+    } else {
+        let mut paren_depth = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\\' && i + 1 < bytes.len() {
+                let next = after_open_paren[i + 1..].chars().next()?;
+                if next.is_ascii_punctuation() {
+                    dest.push(next);
+                    i += 1 + next.len_utf8();
+                    continue;
+                }
+            }
+            if b.is_ascii_whitespace() || b < 0x20 {
+                break;
+            }
+            if b == b'(' {
+                paren_depth += 1;
+                dest.push('(');
+                i += 1;
+                continue;
+            }
+            if b == b')' {
+                if paren_depth == 0 {
+                    break;
+                }
+                paren_depth -= 1;
+                dest.push(')');
+                i += 1;
+                continue;
+            }
+            let ch = after_open_paren[i..].chars().next()?;
+            dest.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    let ws_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let had_ws = i > ws_start;
+
+    let mut title = None;
+    if had_ws && i < bytes.len() && matches!(bytes[i], b'"' | b'\'' | b'(') {
+        let close = match bytes[i] {
+            b'"' => b'"',
+            b'\'' => b'\'',
+            b'(' => b')',
+            _ => unreachable!(),
+        };
+        i += 1;
+        let mut t = String::new();
+        let mut closed = false;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                let next = after_open_paren[i + 1..].chars().next()?;
+                if next.is_ascii_punctuation() {
+                    t.push(next);
+                    i += 1 + next.len_utf8();
+                    continue;
+                }
+            }
+            if bytes[i] == close {
+                i += 1;
+                closed = true;
+                break;
+            }
+            let ch = after_open_paren[i..].chars().next()?;
+            t.push(ch);
+            i += ch.len_utf8();
+        }
+        if !closed {
+            return None;
+        }
+        title = Some(t);
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+    }
+
+    if i >= bytes.len() || bytes[i] != b')' {
+        return None;
+    }
+    Some((dest, title, i + 1))
+}
+
+fn parse_image_at(s: &str) -> Option<(&str, String, Option<String>, &str)> {
     let rest = s.strip_prefix("![")?;
     let close_bracket = find_matching_bracket(&s[1..])?;
     let alt = &rest[..close_bracket - 1];
     let after_bracket = &s[1 + close_bracket + 1..];
     let after_paren = after_bracket.strip_prefix('(')?;
-    let close_paren = after_paren.find(')')?;
-    let path = after_paren[..close_paren].trim();
+    let (path, title, consumed_paren) = parse_dest_and_title(after_paren)?;
     if path.is_empty() {
         return None;
     }
-    Some((alt, path, &after_paren[close_paren + 1..]))
+    Some((alt, path, title, &after_paren[consumed_paren..]))
 }
 
-fn parse_link_at(s: &str) -> Option<(&str, &str, usize)> {
+fn parse_link_at(s: &str) -> Option<(&str, String, usize)> {
     let close_bracket = find_matching_bracket(s)?;
     let text = &s[1..close_bracket];
     let after_bracket = &s[close_bracket + 1..];
     let after_paren = after_bracket.strip_prefix('(')?;
-    let close_paren = after_paren.find(')')?;
-    let url = after_paren[..close_paren].trim();
-    let consumed = close_bracket + 1 + 1 + close_paren + 1;
+    let (url, _title, consumed_paren) = parse_dest_and_title(after_paren)?;
+    let consumed = close_bracket + 1 + 1 + consumed_paren;
     Some((text, url, consumed))
 }
 

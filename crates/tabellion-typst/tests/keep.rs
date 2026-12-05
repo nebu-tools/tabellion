@@ -67,3 +67,76 @@ fn keep_rejected_in_inline_heading_context() {
         .expect_err("keep inside heading must error");
     assert!(err.to_string().contains("keep"), "err: {err}");
 }
+
+#[test]
+fn styled_block_restores_paragraph_and_table_styles() {
+    let src = r#"
+#styled("Title", kind: "title")[Annual Report]
+
+#styled("Custom Table")[
+#table(columns: 2, [A], [B])
+]
+"#;
+    let done = convert(&Input::text(src)).expect("compile typst with #styled");
+    assert_eq!(done.content.blocks.len(), 2);
+    match &done.content.blocks[0] {
+        Block::Paragraph { style, content, .. } => {
+            assert_eq!(style.as_deref(), Some("Title"));
+            assert_eq!(
+                content,
+                &vec![nebu_docx::content::Inline::text("Annual Report")]
+            );
+        }
+        other => panic!("expected styled paragraph, got {other:?}"),
+    }
+    match &done.content.blocks[1] {
+        Block::Table(t) => {
+            assert_eq!(t.style.as_deref(), Some("Custom Table"));
+        }
+        other => panic!("expected styled table, got {other:?}"),
+    }
+}
+
+#[test]
+fn raw_with_backtick_and_escaped_prefixes_and_cube_root_compile() {
+    let src = r#"
+#raw("abc`def")
+
+\= heading
+
+\- item
+
+1\. item
+
+$ root(3, x) $
+"#;
+    let done = convert(&Input::text(src)).expect("compile typst edge cases");
+    assert_eq!(done.content.blocks.len(), 5);
+    assert!(matches!(
+        &done.content.blocks[0],
+        Block::Paragraph { content, .. }
+            if matches!(
+                content.as_slice(),
+                [nebu_docx::content::Inline::Text { text, marks }] if text == "abc`def" && marks.code
+            )
+    ));
+    assert!(matches!(
+        &done.content.blocks[1],
+        Block::Paragraph { content, .. }
+            if content == &[nebu_docx::content::Inline::text("= heading")]
+    ));
+    assert!(matches!(
+        &done.content.blocks[2],
+        Block::Paragraph { content, .. }
+            if content == &[nebu_docx::content::Inline::text("- item")]
+    ));
+    assert!(matches!(
+        &done.content.blocks[3],
+        Block::Paragraph { content, .. }
+            if content == &[nebu_docx::content::Inline::text("1. item")]
+    ));
+    assert!(matches!(
+        &done.content.blocks[4],
+        Block::Equation { math, .. } if math.omml.contains("<m:deg>") && math.omml.contains("3")
+    ));
+}

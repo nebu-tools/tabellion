@@ -12,6 +12,7 @@ use super::xml::PPR_ORDER;
 
 const W: &str = ns::W;
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const STYLES_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const NUMBERING_REL: &str =
@@ -1296,6 +1297,29 @@ impl PkgBridge {
         new_id
     }
 
+    /// Allocates a distinct destination footnote id for every call (used when
+    /// copying `#keep` blocks so repeated keeps never share one footnote id).
+    pub(crate) fn map_footnote_id_unique(&mut self, old_id: &str) -> String {
+        let Some(old_hash) = self.old_footnotes.get(old_id).cloned() else {
+            return old_id.to_string();
+        };
+        let new_id = if !self.new_footnotes.contains_key(old_id) {
+            old_id.to_string()
+        } else {
+            loop {
+                let id = self.next_footnote_id.to_string();
+                self.next_footnote_id += 1;
+                if !self.new_footnotes.contains_key(&id) {
+                    break id;
+                }
+            }
+        };
+        self.new_footnotes.insert(new_id.clone(), old_hash);
+        self.pending_footnotes
+            .push((old_id.to_string(), new_id.clone()));
+        new_id
+    }
+
     pub(crate) fn map_endnote_id(&mut self, old_id: &str) -> String {
         if let Some(mapped) = self.endnote_map.get(old_id) {
             return mapped.clone();
@@ -1317,6 +1341,28 @@ impl PkgBridge {
         };
         self.new_endnotes.insert(new_id.clone(), old_hash.clone());
         self.endnote_map.insert(old_id.to_string(), new_id.clone());
+        self.pending_endnotes
+            .push((old_id.to_string(), new_id.clone()));
+        new_id
+    }
+
+    /// Allocates a distinct destination endnote id for every call.
+    pub(crate) fn map_endnote_id_unique(&mut self, old_id: &str) -> String {
+        let Some(old_hash) = self.old_endnotes.get(old_id).cloned() else {
+            return old_id.to_string();
+        };
+        let new_id = if !self.new_endnotes.contains_key(old_id) {
+            old_id.to_string()
+        } else {
+            loop {
+                let id = self.next_endnote_id.to_string();
+                self.next_endnote_id += 1;
+                if !self.new_endnotes.contains_key(&id) {
+                    break id;
+                }
+            }
+        };
+        self.new_endnotes.insert(new_id.clone(), old_hash);
         self.pending_endnotes
             .push((old_id.to_string(), new_id.clone()));
         new_id
@@ -1662,9 +1708,10 @@ impl PkgBridge {
         };
 
         let mut frags: Vec<(String, String, String)> = Vec::new();
-        {
+        let old_ignorable = {
             let old_tree = old_doc.xml(old_styles_part)?;
             let old_root = old_tree.root_element();
+            let ign = collect_root_ignorable(old_tree)?;
             let mut old_style_nodes: HashMap<String, NodeId> = HashMap::new();
             for st in old_tree.elements(old_root)? {
                 if old_tree.is(st, Some(W), "style")?
@@ -1678,13 +1725,15 @@ impl PkgBridge {
                     frags.push((
                         old_id.clone(),
                         target_id.clone(),
-                        serialize_w_element(old_tree, node)?,
+                        old_tree.serialize_node(node)?,
                     ));
                 }
             }
-        }
+            ign
+        };
 
         let new_tree = out_doc.xml(&new_styles_part)?;
+        merge_root_ignorable(new_tree, &old_ignorable)?;
         let new_root = new_tree.root_element();
         for (old_id, target_id, xml) in frags {
             for node in new_tree.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
@@ -1792,7 +1841,7 @@ impl PkgBridge {
                 let Some(&num_node) = old_num_nodes.get(old_nid) else {
                     continue;
                 };
-                let num_xml = serialize_w_element(ot, num_node)?;
+                let num_xml = ot.serialize_node(num_node)?;
                 let mut mapped_aid_opt = None;
                 if let Some(abs_ref) = ot.child(num_node, Some(W), "abstractNumId")?
                     && let Some(old_aid) = ot.attribute(abs_ref, Some(W), "val")?
@@ -1820,7 +1869,7 @@ impl PkgBridge {
                                     }
                                 }
                             };
-                            let abs_xml = serialize_w_element(ot, abs_node)?;
+                            let abs_xml = ot.serialize_node(abs_node)?;
                             existing_abs.insert(target_aid.clone(), old_canon);
                             abs_remap.insert(old_aid.clone(), target_aid.clone());
                             abs_to_add.push((target_aid.clone(), abs_xml));
@@ -1883,8 +1932,16 @@ impl PkgBridge {
         let new_part = match new_part_opt {
             Some(p) => p.to_string(),
             None => {
+                let body = if matches!(item_local, "footnote" | "endnote") {
+                    format!(
+                        "<w:{item_local} w:type=\"separator\" w:id=\"-1\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:separator/></w:r></w:p></w:{item_local}>\
+                         <w:{item_local} w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:{item_local}>"
+                    )
+                } else {
+                    String::new()
+                };
                 let empty = format!(
-                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:{root_local} xmlns:w=\"{W}\" xmlns:r=\"{R_NS}\"/>"
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:{root_local} xmlns:w=\"{W}\" xmlns:r=\"{R_NS}\">{body}</w:{root_local}>"
                 );
                 out_doc.add_part(default_part, content_type, empty.into_bytes())?;
                 out_doc.add_relationship(new_main, rel_kind, Target::Part(default_part))?;
@@ -1901,9 +1958,10 @@ impl PkgBridge {
         let mut pending_part_rels: Vec<PendingRel> = Vec::new();
 
         let mut frags: Vec<(String, String)> = Vec::new();
-        {
+        let old_ignorable = {
             let ot = old_doc.xml(old_part)?;
             let or = ot.root_element();
+            let ign = collect_root_ignorable(ot)?;
             let mut by_id: HashMap<String, NodeId> = HashMap::new();
             for c in ot.elements(or)? {
                 if ot.is(c, Some(W), item_local)?
@@ -1914,13 +1972,15 @@ impl PkgBridge {
             }
             for (old_id, new_id) in pending {
                 if let Some(&node) = by_id.get(old_id) {
-                    frags.push((new_id.clone(), serialize_w_element(ot, node)?));
+                    frags.push((new_id.clone(), ot.serialize_node(node)?));
                 }
             }
-        }
+            ign
+        };
 
         {
             let nt = out_doc.xml(&new_part)?;
+            merge_root_ignorable(nt, &old_ignorable)?;
             let nr = nt.root_element();
             for (new_id, xml) in frags {
                 for node in nt.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
@@ -2580,4 +2640,50 @@ fn premap_bookmarks(
     }
 
     Ok((used_ids, used_names, id_map, name_map))
+}
+
+/// Collects `(prefix, uri)` pairs listed in `mc:Ignorable` on the root element.
+pub(crate) fn collect_root_ignorable(tree: &Tree) -> Result<Vec<(String, String)>, Error> {
+    let root = tree.root_element();
+    let Some(ign) = tree.attribute(root, Some(MC_NS), "Ignorable")? else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for p in ign.split_whitespace() {
+        if let Some(uri) = tree.namespace_of_prefix(root, p)? {
+            out.push((p.to_string(), uri.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+/// Ensures every `(prefix, uri)` pair is declared on `tree`'s root element and
+/// listed in `mc:Ignorable`.
+pub(crate) fn merge_root_ignorable(
+    tree: &mut Tree,
+    entries: &[(String, String)],
+) -> Result<(), Error> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let root = tree.root_element();
+    let mc_prefix = tree.declare_namespace(root, "mc", MC_NS)?;
+    let existing = tree
+        .attribute(root, Some(MC_NS), "Ignorable")?
+        .map(|v| v.into_owned())
+        .unwrap_or_default();
+    let mut prefixes: Vec<String> = existing.split_whitespace().map(str::to_string).collect();
+    let mut changed = false;
+    for (pref, uri) in entries {
+        let bound = tree.declare_namespace(root, pref, uri)?;
+        if !prefixes.iter().any(|p| p == &bound) {
+            prefixes.push(bound);
+            changed = true;
+        }
+    }
+    if changed {
+        let mc_attr = format!("{mc_prefix}:Ignorable");
+        tree.set_attribute(root, Some(MC_NS), &mc_attr, &prefixes.join(" "))?;
+    }
+    Ok(())
 }
