@@ -11,7 +11,7 @@
 //! - `settle(diff, accept = true)` matches `Accepted(new)`
 //! - `settle(diff, accept = false)` matches `Accepted(old)`
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::xml::chars::check_chars;
@@ -19,6 +19,7 @@ use crate::xml::{NodeId, NodeKind, Tree, XML_NS};
 use crate::{Document, Error, ns};
 
 use super::Track;
+use super::compare_pkg::{PkgBridge, RPR_ORDER, StyleProp, validate_xsd_datetime};
 use super::ids::{self, Ids};
 use super::place;
 use super::revise;
@@ -28,6 +29,7 @@ const W: &str = ns::W;
 const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 const M_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 
 /// Options for [`compare`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,7 @@ pub fn compare(
         .map_err(|e| Error::Invalid(format!("cannot use tracking author: {e}")))?;
     check_chars(&opts.track.date)
         .map_err(|e| Error::Invalid(format!("cannot use tracking date: {e}")))?;
+    validate_xsd_datetime(&opts.track.date)?;
 
     let mut old_doc = Document::from_bytes(old.to_bytes()?)?;
     let mut out_doc = Document::from_bytes(new.to_bytes()?)?;
@@ -89,7 +92,7 @@ pub fn compare(
     let new_main = out_doc.main_part().to_string();
 
     // Collect existing IDs across all stories of `out_doc` so every emitted
-    // revision id is unique across the package.
+    // revision, bookmark, and drawing id is unique across the package.
     let stories = place::stories(&mut out_doc)?;
     let story_parts: Vec<String> = stories.iter().map(|(p, _)| p.clone()).collect();
     for p in &story_parts {
@@ -97,51 +100,47 @@ pub fn compare(
     }
     let mut ids = Ids::collect(&out_doc, &story_parts, ids::seed(&out_doc))?;
 
-    // Collect relationship targets in `new` so cross-document imports never
-    // leave dangling relationship references.
-    let new_rels: HashMap<String, String> = out_doc
-        .relationships(&new_main)?
-        .into_iter()
-        .map(|r| (r.id, r.target))
-        .collect();
-    let old_rels: HashMap<String, String> = old_doc
-        .relationships(&old_main)?
-        .into_iter()
-        .map(|r| (r.id, r.target))
-        .collect();
-
-    let old_tree = old_doc.xml(&old_main)?;
-    let old_body = old_tree
-        .child(old_tree.root_element(), Some(W), "body")?
-        .ok_or_else(|| Error::NotWord("old document has no w:body".into()))?;
-
-    let new_tree = out_doc.xml(&new_main)?;
-    let new_body = new_tree
-        .child(new_tree.root_element(), Some(W), "body")?
-        .ok_or_else(|| Error::NotWord("new document has no w:body".into()))?;
+    // Build package-level bridge for relationship/media fingerprinting,
+    // style/numbering/note/comment imports, and bookmark ID remapping.
+    let mut pkg = PkgBridge::new(&mut old_doc, &mut out_doc, &old_main, &new_main)?;
 
     let mut report = CompareReport::default();
-    let mut ctx = Ctx {
-        old_tree,
-        new_tree,
-        track: &opts.track,
-        ids: &mut ids,
-        old_rels: &old_rels,
-        new_rels: &new_rels,
-        format_changes: 0,
-    };
+    {
+        let old_tree = old_doc.xml(&old_main)?;
+        let old_body = old_tree
+            .child(old_tree.root_element(), Some(W), "body")?
+            .ok_or_else(|| Error::NotWord("old document has no w:body".into()))?;
 
-    let stats = ctx.diff_block_container(old_body, new_body, true)?;
-    report.blocks_unchanged = stats.unchanged;
-    report.blocks_changed = stats.changed;
-    report.blocks_inserted = stats.inserted;
-    report.blocks_deleted = stats.deleted;
-    report.format_changes = ctx.format_changes;
+        let new_tree = out_doc.xml(&new_main)?;
+        let new_body = new_tree
+            .child(new_tree.root_element(), Some(W), "body")?
+            .ok_or_else(|| Error::NotWord("new document has no w:body".into()))?;
+
+        let mut ctx = Ctx {
+            old_tree,
+            new_tree,
+            track: &opts.track,
+            ids: &mut ids,
+            pkg: &mut pkg,
+            format_changes: 0,
+        };
+
+        let stats = ctx.diff_block_container(old_body, new_body, true)?;
+        ctx.diff_body_sect_pr(old_body, new_body)?;
+        report.blocks_unchanged = stats.unchanged;
+        report.blocks_changed = stats.changed;
+        report.blocks_inserted = stats.inserted;
+        report.blocks_deleted = stats.deleted;
+        report.format_changes = ctx.format_changes;
+    }
+
+    pkg.apply_pending(&mut old_doc, &mut out_doc, &new_main)?;
 
     Ok((out_doc, report))
 }
 
-/// Checks whether a document has any pending text/mark revisions in any story.
+/// Checks whether a document has any pending text, mark, or property revisions
+/// in any story.
 fn has_pending_revisions(doc: &mut Document) -> Result<bool, Error> {
     let stories = place::stories(doc)?;
     for (part, _) in &stories {
@@ -149,10 +148,10 @@ fn has_pending_revisions(doc: &mut Document) -> Result<bool, Error> {
         for n in tree.descendants(tree.root_element())? {
             if let Some(name) = tree.name(n)?
                 && name.namespace == Some(W)
-                && matches!(
+                && (matches!(
                     name.local,
                     "ins" | "del" | "moveFrom" | "moveTo" | "cellIns" | "cellDel" | "cellMerge"
-                )
+                ) || name.local.ends_with("Change"))
             {
                 return Ok(true);
             }
@@ -472,7 +471,13 @@ fn is_transient_attr(ns: Option<&str>, local: &str) -> bool {
         || (ns == Some(W14) && matches!(local, "paraId" | "textId"))
 }
 
-fn canon_element(tree: &Tree, node: NodeId, skip_pr_change: bool) -> Result<CanonNode, Error> {
+fn canon_element(
+    tree: &Tree,
+    node: NodeId,
+    skip_pr_change: bool,
+    pkg: &PkgBridge,
+    is_old: bool,
+) -> Result<CanonNode, Error> {
     let name = tree
         .name(node)?
         .ok_or_else(|| Error::Invalid("expected element node".into()))?;
@@ -481,10 +486,17 @@ fn canon_element(tree: &Tree, node: NodeId, skip_pr_change: bool) -> Result<Cano
         .into_iter()
         .filter(|a| !is_transient_attr(a.name.namespace, a.name.local))
         .map(|a| {
+            let val = if a.name.namespace == Some(R_NS)
+                && matches!(a.name.local, "id" | "embed" | "link")
+            {
+                pkg.canon_rel_value(is_old, &a.value)
+            } else {
+                a.value.into_owned()
+            };
             (
                 a.name.namespace.map(str::to_string),
                 a.name.local.to_string(),
-                a.value.into_owned(),
+                val,
             )
         })
         .collect();
@@ -516,7 +528,13 @@ fn canon_element(tree: &Tree, node: NodeId, skip_pr_change: bool) -> Result<Cano
                         continue;
                     }
                 }
-                children.push(CanonChild::Elem(canon_element(tree, c, skip_pr_change)?));
+                children.push(CanonChild::Elem(canon_element(
+                    tree,
+                    c,
+                    skip_pr_change,
+                    pkg,
+                    is_old,
+                )?));
             }
             NodeKind::Text | NodeKind::CData => {
                 if let Some(t) = tree.text(c)?
@@ -538,7 +556,12 @@ fn canon_element(tree: &Tree, node: NodeId, skip_pr_change: bool) -> Result<Cano
 
 /// Canonical `CT_PPrBase` children of a paragraph's `w:pPr` (excludes `rPr`,
 /// `sectPr`, and `pPrChange`, which cannot live inside `<w:pPrChange><w:pPr>`).
-fn canon_ppr_base(tree: &Tree, p: NodeId) -> Result<Vec<CanonNode>, Error> {
+fn canon_ppr_base(
+    tree: &Tree,
+    p: NodeId,
+    pkg: &PkgBridge,
+    is_old: bool,
+) -> Result<Vec<CanonNode>, Error> {
     let Some(ppr) = tree.child(p, Some(W), "pPr")? else {
         return Ok(Vec::new());
     };
@@ -550,12 +573,17 @@ fn canon_ppr_base(tree: &Tree, p: NodeId) -> Result<Vec<CanonNode>, Error> {
         {
             continue;
         }
-        out.push(canon_element(tree, c, true)?);
+        out.push(canon_element(tree, c, true, pkg, is_old)?);
     }
     Ok(out)
 }
 
-fn canon_rpr_children(tree: &Tree, rpr: NodeId) -> Result<Vec<CanonNode>, Error> {
+fn canon_rpr_children(
+    tree: &Tree,
+    rpr: NodeId,
+    pkg: &PkgBridge,
+    is_old: bool,
+) -> Result<Vec<CanonNode>, Error> {
     let mut out = Vec::new();
     for c in tree.elements(rpr)? {
         if let Some(name) = tree.name(c)?
@@ -565,9 +593,96 @@ fn canon_rpr_children(tree: &Tree, rpr: NodeId) -> Result<Vec<CanonNode>, Error>
         {
             continue;
         }
-        out.push(canon_element(tree, c, true)?);
+        out.push(canon_element(tree, c, true, pkg, is_old)?);
     }
     Ok(out)
+}
+
+fn canon_sect_pr_base(
+    tree: &Tree,
+    sect_pr: NodeId,
+    pkg: &PkgBridge,
+    is_old: bool,
+) -> Result<Vec<CanonNode>, Error> {
+    let mut out = Vec::new();
+    for c in tree.elements(sect_pr)? {
+        if let Some(name) = tree.name(c)?
+            && name.namespace == Some(W)
+            && matches!(
+                name.local,
+                "headerReference" | "footerReference" | "sectPrChange"
+            )
+        {
+            continue;
+        }
+        out.push(canon_element(tree, c, true, pkg, is_old)?);
+    }
+    Ok(out)
+}
+
+fn canon_pr_children_excluding(
+    tree: &Tree,
+    pr: Option<NodeId>,
+    skip: &[&str],
+    pkg: &PkgBridge,
+    is_old: bool,
+) -> Result<Vec<CanonNode>, Error> {
+    let Some(pr) = pr else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for c in tree.elements(pr)? {
+        if let Some(name) = tree.name(c)?
+            && name.namespace == Some(W)
+            && skip.contains(&name.local)
+        {
+            continue;
+        }
+        out.push(canon_element(tree, c, true, pkg, is_old)?);
+    }
+    Ok(out)
+}
+
+fn direct_ppr_locals(tree: &Tree, p: NodeId) -> Result<(Option<String>, HashSet<String>), Error> {
+    let mut pstyle = None;
+    let mut locals = HashSet::new();
+    if let Some(ppr) = tree.child(p, Some(W), "pPr")? {
+        for c in tree.elements(ppr)? {
+            if let Some(name) = tree.name(c)?
+                && name.namespace == Some(W)
+                && !matches!(name.local, "rPr" | "sectPr" | "pPrChange")
+            {
+                if name.local == "pStyle" {
+                    pstyle = tree.attribute(c, Some(W), "val")?.map(|v| v.into_owned());
+                }
+                locals.insert(name.local.to_string());
+            }
+        }
+    }
+    Ok((pstyle, locals))
+}
+
+fn direct_rpr_locals(
+    tree: &Tree,
+    rpr: Option<NodeId>,
+) -> Result<(Option<String>, HashSet<String>), Error> {
+    let mut rstyle = None;
+    let mut locals = HashSet::new();
+    if let Some(rpr) = rpr {
+        for c in tree.elements(rpr)? {
+            if let Some(name) = tree.name(c)?
+                && name.namespace == Some(W)
+                && name.local != "rPrChange"
+                && !matches!(name.local, "ins" | "del" | "moveFrom" | "moveTo")
+            {
+                if name.local == "rStyle" {
+                    rstyle = tree.attribute(c, Some(W), "val")?.map(|v| v.into_owned());
+                }
+                locals.insert(name.local.to_string());
+            }
+        }
+    }
+    Ok((rstyle, locals))
 }
 
 // ---------------------------------------------------------------------------
@@ -706,6 +821,8 @@ fn run_field_info(tree: &Tree, run: NodeId) -> Result<(isize, bool), Error> {
 fn tokenize_paragraph(
     tree: &Tree,
     p: NodeId,
+    pkg: &PkgBridge,
+    is_old: bool,
 ) -> Result<(Vec<ParaToken>, Vec<MarkerAnchor>), Error> {
     let mut tokens = Vec::new();
     let mut markers = Vec::new();
@@ -752,7 +869,7 @@ fn tokenize_paragraph(
                 }
                 let mut canon_nodes = Vec::with_capacity(nodes.len());
                 for &n in &nodes {
-                    canon_nodes.push(canon_element(tree, n, true)?);
+                    canon_nodes.push(canon_element(tree, n, true, pkg, is_old)?);
                 }
                 tokens.push(ParaToken {
                     key: TokenKey::Opaque(canon_nodes),
@@ -764,7 +881,7 @@ fn tokenize_paragraph(
             }
             if has_field {
                 // Stray field run without begin: keep atomic.
-                let c = canon_element(tree, kid, true)?;
+                let c = canon_element(tree, kid, true, pkg, is_old)?;
                 tokens.push(ParaToken {
                     key: TokenKey::Opaque(vec![c]),
                     payload: TokenPayload::Opaque { nodes: vec![kid] },
@@ -779,7 +896,7 @@ fn tokenize_paragraph(
             // footnoteReference, endnoteReference, sym, commentReference, etc.).
             let rpr_node = tree.child(kid, Some(W), "rPr")?;
             let rpr = match rpr_node {
-                Some(r) => canon_rpr_children(tree, r)?,
+                Some(r) => canon_rpr_children(tree, r, pkg, is_old)?,
                 None => Vec::new(),
             };
             let run_kids: Vec<NodeId> = tree.elements(kid)?.collect();
@@ -797,7 +914,7 @@ fn tokenize_paragraph(
                 }
             }
             if has_opaque {
-                let c = canon_element(tree, kid, true)?;
+                let c = canon_element(tree, kid, true, pkg, is_old)?;
                 tokens.push(ParaToken {
                     key: TokenKey::Opaque(vec![c]),
                     payload: TokenPayload::Opaque { nodes: vec![kid] },
@@ -826,7 +943,7 @@ fn tokenize_paragraph(
                         });
                     }
                 } else if is_inline_special(rn.namespace, rn.local) {
-                    let c = canon_element(tree, rc, true)?;
+                    let c = canon_element(tree, rc, true, pkg, is_old)?;
                     tokens.push(ParaToken {
                         key: TokenKey::Special(c),
                         payload: TokenPayload::Special { node: rc },
@@ -841,7 +958,7 @@ fn tokenize_paragraph(
 
         // Any other inline element (hyperlink, fldSimple, sdt, oMath,
         // oMathPara, AlternateContent, smartTag, etc.): atomic opaque unit.
-        let c = canon_element(tree, kid, true)?;
+        let c = canon_element(tree, kid, true, pkg, is_old)?;
         tokens.push(ParaToken {
             key: TokenKey::Opaque(vec![c]),
             payload: TokenPayload::Opaque { nodes: vec![kid] },
@@ -1080,8 +1197,7 @@ struct Ctx<'a> {
     new_tree: &'a mut Tree,
     track: &'a Track,
     ids: &'a mut Ids,
-    old_rels: &'a HashMap<String, String>,
-    new_rels: &'a HashMap<String, String>,
+    pkg: &'a mut PkgBridge,
     format_changes: usize,
 }
 
@@ -1093,6 +1209,20 @@ impl Ctx<'_> {
             .set_attribute(node, Some(W), "w:author", &self.track.author)?;
         self.new_tree
             .set_attribute(node, Some(W), "w:date", &self.track.date)?;
+        Ok(())
+    }
+
+    fn diff_body_sect_pr(&mut self, old_body: NodeId, new_body: NodeId) -> Result<(), Error> {
+        let old_sect = self.old_tree.child(old_body, Some(W), "sectPr")?;
+        let new_sect = self.new_tree.child(new_body, Some(W), "sectPr")?;
+        if let (Some(os), Some(ns)) = (old_sect, new_sect) {
+            let oc = canon_sect_pr_base(self.old_tree, os, self.pkg, true)?;
+            let nc = canon_sect_pr_base(self.new_tree, ns, self.pkg, false)?;
+            if oc != nc {
+                self.record_sect_pr_change(os, ns)?;
+                self.format_changes += 1;
+            }
+        }
         Ok(())
     }
 
@@ -1243,11 +1373,13 @@ impl Ctx<'_> {
         container: NodeId,
     ) -> Result<bool, Error> {
         match (ob.kind, nb.kind) {
-            (BlockKind::Paragraph, BlockKind::Paragraph) => self.diff_paragraphs(ob.node, nb.node),
+            (BlockKind::Paragraph, BlockKind::Paragraph) => {
+                self.diff_paragraphs(ob.node, nb.node, container)
+            }
             (BlockKind::Table, BlockKind::Table) => self.diff_tables(ob.node, nb.node, container),
             (BlockKind::Sdt, BlockKind::Sdt) => {
-                let oc = canon_element(self.old_tree, ob.node, true)?;
-                let nc = canon_element(self.new_tree, nb.node, true)?;
+                let oc = canon_element(self.old_tree, ob.node, true, self.pkg, true)?;
+                let nc = canon_element(self.new_tree, nb.node, true, self.pkg, false)?;
                 if oc == nc {
                     return Ok(false);
                 }
@@ -1257,8 +1389,8 @@ impl Ctx<'_> {
                 let same_pr = match (o_pr, n_pr) {
                     (None, None) => true,
                     (Some(a), Some(b)) => {
-                        canon_element(self.old_tree, a, true)?
-                            == canon_element(self.new_tree, b, true)?
+                        canon_element(self.old_tree, a, true, self.pkg, true)?
+                            == canon_element(self.new_tree, b, true, self.pkg, false)?
                     }
                     _ => false,
                 };
@@ -1276,8 +1408,8 @@ impl Ctx<'_> {
                 Ok(true)
             }
             _ => {
-                let oc = canon_element(self.old_tree, ob.node, true)?;
-                let nc = canon_element(self.new_tree, nb.node, true)?;
+                let oc = canon_element(self.old_tree, ob.node, true, self.pkg, true)?;
+                let nc = canon_element(self.new_tree, nb.node, true, self.pkg, false)?;
                 if oc == nc {
                     return Ok(false);
                 }
@@ -1289,37 +1421,123 @@ impl Ctx<'_> {
     }
 
     // -----------------------------------------------------------------------
-    // Paragraph diffing (word-level + rPrChange + pPrChange)
+    // Paragraph diffing (word-level + rPrChange + pPrChange + sectPrChange)
     // -----------------------------------------------------------------------
 
     /// Diffs `old_p` against `new_p` in place. Returns `true` if `new_p` was
     /// modified, `false` if both text and formatting were identical.
-    fn diff_paragraphs(&mut self, old_p: NodeId, new_p: NodeId) -> Result<bool, Error> {
-        let old_ppr = canon_ppr_base(self.old_tree, old_p)?;
-        let new_ppr = canon_ppr_base(self.new_tree, new_p)?;
-        let ppr_changed = old_ppr != new_ppr;
+    fn diff_paragraphs(
+        &mut self,
+        old_p: NodeId,
+        new_p: NodeId,
+        container: NodeId,
+    ) -> Result<bool, Error> {
+        // Check paragraph-level `sectPr`: if one side has a section break and
+        // the other does not, fall back to block-level delete + insert so
+        // Accept/Reject cleanly preserves or removes the section break.
+        let old_sect = match self.old_tree.child(old_p, Some(W), "pPr")? {
+            Some(ppr) => self.old_tree.child(ppr, Some(W), "sectPr")?,
+            None => None,
+        };
+        let new_sect = match self.new_tree.child(new_p, Some(W), "pPr")? {
+            Some(ppr) => self.new_tree.child(ppr, Some(W), "sectPr")?,
+            None => None,
+        };
+        let sect_pr_changed = match (old_sect, new_sect) {
+            (None, None) => false,
+            (Some(os), Some(ns)) => {
+                canon_sect_pr_base(self.old_tree, os, self.pkg, true)?
+                    != canon_sect_pr_base(self.new_tree, ns, self.pkg, false)?
+            }
+            _ => {
+                self.splice_deleted_block(old_p, container, Some(new_p))?;
+                self.mark_inserted(new_p)?;
+                return Ok(true);
+            }
+        };
 
-        let (old_tokens, _) = tokenize_paragraph(self.old_tree, old_p)?;
-        let (new_tokens, markers) = tokenize_paragraph(self.new_tree, new_p)?;
+        // Check paragraph-mark `pPr/rPr` formatting changes.
+        let old_para_rpr_node = match self.old_tree.child(old_p, Some(W), "pPr")? {
+            Some(ppr) => self.old_tree.child(ppr, Some(W), "rPr")?,
+            None => None,
+        };
+        let new_para_rpr_node = match self.new_tree.child(new_p, Some(W), "pPr")? {
+            Some(ppr) => self.new_tree.child(ppr, Some(W), "rPr")?,
+            None => None,
+        };
+        let old_para_rpr = match old_para_rpr_node {
+            Some(r) => canon_rpr_children(self.old_tree, r, self.pkg, true)?,
+            None => Vec::new(),
+        };
+        let new_para_rpr = match new_para_rpr_node {
+            Some(r) => canon_rpr_children(self.new_tree, r, self.pkg, false)?,
+            None => Vec::new(),
+        };
+        let para_rpr_changed = old_para_rpr != new_para_rpr;
 
-        // Fast check: identical tokens and identical rPr on every token.
-        let tokens_identical = old_tokens.len() == new_tokens.len()
+        let old_ppr = canon_ppr_base(self.old_tree, old_p, self.pkg, true)?;
+        let new_ppr = canon_ppr_base(self.new_tree, new_p, self.pkg, false)?;
+        let (old_pstyle, old_direct_ppr) = direct_ppr_locals(self.old_tree, old_p)?;
+        let (new_pstyle, new_direct_ppr) = direct_ppr_locals(self.new_tree, new_p)?;
+        let (style_ppr_changed, extra_old_style_ppr) = self.pkg.style_ppr_diff_props(
+            old_pstyle.as_deref(),
+            new_pstyle.as_deref(),
+            &old_direct_ppr,
+            &new_direct_ppr,
+        );
+        let ppr_changed = old_ppr != new_ppr || style_ppr_changed;
+
+        let (old_tokens, _) = tokenize_paragraph(self.old_tree, old_p, self.pkg, true)?;
+        let (new_tokens, markers) = tokenize_paragraph(self.new_tree, new_p, self.pkg, false)?;
+
+        // Fast check: identical tokens and identical effective rPr on every token.
+        let mut tokens_identical = old_tokens.len() == new_tokens.len()
             && old_tokens
                 .iter()
                 .zip(&new_tokens)
                 .all(|(a, b)| a.key == b.key && a.rpr == b.rpr);
 
-        if !ppr_changed && tokens_identical {
+        if tokens_identical && self.pkg.styles_differ {
+            for (ot, nt) in old_tokens.iter().zip(&new_tokens) {
+                if matches!(nt.payload, TokenPayload::Opaque { .. }) {
+                    continue;
+                }
+                let (old_rs, old_dl) = direct_rpr_locals(self.old_tree, ot.rpr_node)?;
+                let (new_rs, new_dl) = direct_rpr_locals(self.new_tree, nt.rpr_node)?;
+                let (changed, _) = self.pkg.style_rpr_diff_props(
+                    old_pstyle.as_deref(),
+                    new_pstyle.as_deref(),
+                    old_rs.as_deref(),
+                    new_rs.as_deref(),
+                    &old_dl,
+                    &new_dl,
+                );
+                if changed {
+                    tokens_identical = false;
+                    break;
+                }
+            }
+        }
+
+        if !ppr_changed && !para_rpr_changed && !sect_pr_changed && tokens_identical {
             return Ok(false);
         }
 
         if ppr_changed {
-            self.record_ppr_change(old_p, new_p)?;
+            self.record_ppr_change(old_p, new_p, &extra_old_style_ppr)?;
+            self.format_changes += 1;
+        }
+        if para_rpr_changed {
+            self.record_para_rpr_change(old_para_rpr_node, new_p)?;
+            self.format_changes += 1;
+        }
+        if sect_pr_changed && let (Some(os), Some(ns)) = (old_sect, new_sect) {
+            self.record_sect_pr_change(os, ns)?;
             self.format_changes += 1;
         }
 
         if tokens_identical {
-            // Only `pPr` changed; leave all runs untouched!
+            // Only paragraph/section/mark properties changed; leave all runs untouched!
             return Ok(true);
         }
 
@@ -1374,21 +1592,60 @@ impl Ctx<'_> {
                                 }
                                 break;
                             }
+                            let (style_rpr_changed, extra_style_rpr) = if self.pkg.styles_differ {
+                                let (old_rs, old_dl) = direct_rpr_locals(
+                                    self.old_tree,
+                                    old_tokens[start_oi].rpr_node,
+                                )?;
+                                let (new_rs, new_dl) = direct_rpr_locals(
+                                    self.new_tree,
+                                    new_tokens[start_nj].rpr_node,
+                                )?;
+                                self.pkg.style_rpr_diff_props(
+                                    old_pstyle.as_deref(),
+                                    new_pstyle.as_deref(),
+                                    old_rs.as_deref(),
+                                    new_rs.as_deref(),
+                                    &old_dl,
+                                    &new_dl,
+                                )
+                            } else {
+                                (false, Vec::new())
+                            };
                             let run = self.build_equal_text_run(
                                 &text,
                                 old_tokens[start_oi].rpr_node,
                                 new_tokens[start_nj].rpr_node,
-                                old_tokens[start_oi].rpr != new_tokens[start_nj].rpr,
+                                old_tokens[start_oi].rpr != new_tokens[start_nj].rpr
+                                    || style_rpr_changed,
+                                &extra_style_rpr,
                             )?;
                             self.new_tree.append(new_p, run)?;
                         }
                         TokenPayload::Special { node } => {
-                            let rpr_changed = ot.rpr != nt.rpr;
+                            let (style_rpr_changed, extra_style_rpr) = if self.pkg.styles_differ {
+                                let (old_rs, old_dl) =
+                                    direct_rpr_locals(self.old_tree, ot.rpr_node)?;
+                                let (new_rs, new_dl) =
+                                    direct_rpr_locals(self.new_tree, nt.rpr_node)?;
+                                self.pkg.style_rpr_diff_props(
+                                    old_pstyle.as_deref(),
+                                    new_pstyle.as_deref(),
+                                    old_rs.as_deref(),
+                                    new_rs.as_deref(),
+                                    &old_dl,
+                                    &new_dl,
+                                )
+                            } else {
+                                (false, Vec::new())
+                            };
+                            let rpr_changed = ot.rpr != nt.rpr || style_rpr_changed;
                             let run = self.build_equal_special_run(
                                 *node,
                                 ot.rpr_node,
                                 nt.rpr_node,
                                 rpr_changed,
+                                &extra_style_rpr,
                             )?;
                             self.new_tree.append(new_p, run)?;
                             i += 1;
@@ -1558,7 +1815,12 @@ impl Ctx<'_> {
 
     /// Records `<w:pPrChange>` inside `new_p`'s `<w:pPr>` holding `old_p`'s
     /// base paragraph properties (`CT_PPrBase`).
-    fn record_ppr_change(&mut self, old_p: NodeId, new_p: NodeId) -> Result<(), Error> {
+    fn record_ppr_change(
+        &mut self,
+        old_p: NodeId,
+        new_p: NodeId,
+        extra_old_style_props: &[StyleProp],
+    ) -> Result<(), Error> {
         let ppr = match self.new_tree.child(new_p, Some(W), "pPr")? {
             Some(pr) => pr,
             None => {
@@ -1574,9 +1836,8 @@ impl Ctx<'_> {
         let change = self.new_tree.create_element(Some(W), "w:pPrChange")?;
         self.stamp_revision(change)?;
         let old_ppr_el = self.new_tree.create_element(Some(W), "w:pPr")?;
+        let mut entries: Vec<(usize, NodeId)> = Vec::new();
         if let Some(src_ppr) = self.old_tree.child(old_p, Some(W), "pPr")? {
-            // Collect `CT_PPrBase` children in schema order.
-            let mut base_kids: Vec<(usize, NodeId)> = Vec::new();
             for c in self.old_tree.elements(src_ppr)? {
                 if let Some(name) = self.old_tree.name(c)?
                     && name.namespace == Some(W)
@@ -1588,19 +1849,114 @@ impl Ctx<'_> {
                         .iter()
                         .position(|&o| o == name.local)
                         .unwrap_or(usize::MAX);
-                    base_kids.push((pos, c));
+                    if let Some(imported) = self.import_node(c)? {
+                        entries.push((pos, imported));
+                    }
                 }
             }
-            base_kids.sort_by_key(|&(pos, _)| pos);
-            for (_, c) in base_kids {
-                if let Some(imported) = self.import_node(c, false)? {
-                    self.new_tree.append(old_ppr_el, imported)?;
-                }
+        }
+        for sp in extra_old_style_props {
+            let pos = PPR_ORDER
+                .iter()
+                .position(|&o| o == sp.local)
+                .unwrap_or(usize::MAX);
+            for node in self
+                .new_tree
+                .parse_fragment(&sp.xml, &[("w", W), ("r", R_NS)])?
+            {
+                entries.push((pos, node));
             }
+        }
+        entries.sort_by_key(|&(pos, _)| pos);
+        for (_, node) in entries {
+            self.new_tree.append(old_ppr_el, node)?;
         }
         self.new_tree.append(change, old_ppr_el)?;
         // `pPrChange` is always the last child of `w:pPr`.
         self.new_tree.append(ppr, change)?;
+        Ok(())
+    }
+
+    /// Records `<w:rPrChange>` inside `new_p`'s `<w:pPr><w:rPr>` holding
+    /// `old_para_rpr`'s base run properties (`CT_ParaRPrOriginal`).
+    fn record_para_rpr_change(
+        &mut self,
+        old_para_rpr: Option<NodeId>,
+        new_p: NodeId,
+    ) -> Result<(), Error> {
+        let ppr = match self.new_tree.child(new_p, Some(W), "pPr")? {
+            Some(pr) => pr,
+            None => {
+                let pr = self.new_tree.create_element(Some(W), "w:pPr")?;
+                self.new_tree.insert(new_p, 0, pr)?;
+                pr
+            }
+        };
+        let rpr = match self.new_tree.child(ppr, Some(W), "rPr")? {
+            Some(r) => r,
+            None => {
+                let r = self.new_tree.create_element(Some(W), "w:rPr")?;
+                let after = self.new_tree.elements(ppr)?.find(|&c| {
+                    self.new_tree.is(c, Some(W), "sectPr").unwrap_or(false)
+                        || self.new_tree.is(c, Some(W), "pPrChange").unwrap_or(false)
+                });
+                match after {
+                    Some(a) => self.new_tree.insert_before(a, r)?,
+                    None => self.new_tree.append(ppr, r)?,
+                }
+                r
+            }
+        };
+        if let Some(existing) = self.new_tree.child(rpr, Some(W), "rPrChange")? {
+            self.new_tree.detach(existing)?;
+        }
+        let change = self.new_tree.create_element(Some(W), "w:rPrChange")?;
+        self.stamp_revision(change)?;
+        let old_rpr = self.new_tree.create_element(Some(W), "w:rPr")?;
+        if let Some(src_rpr) = old_para_rpr {
+            for c in self.old_tree.elements(src_rpr)? {
+                if let Some(name) = self.old_tree.name(c)?
+                    && name.namespace == Some(W)
+                    && (name.local == "rPrChange"
+                        || matches!(name.local, "ins" | "del" | "moveFrom" | "moveTo"))
+                {
+                    continue;
+                }
+                if let Some(imported) = self.import_node(c)? {
+                    self.new_tree.append(old_rpr, imported)?;
+                }
+            }
+        }
+        self.new_tree.append(change, old_rpr)?;
+        self.new_tree.append(rpr, change)?;
+        Ok(())
+    }
+
+    /// Records `<w:sectPrChange>` inside `new_sect` holding `old_sect`'s
+    /// `CT_SectPrBase` (`EG_SectPrContents`, excluding header/footer refs).
+    fn record_sect_pr_change(&mut self, old_sect: NodeId, new_sect: NodeId) -> Result<(), Error> {
+        if let Some(existing) = self.new_tree.child(new_sect, Some(W), "sectPrChange")? {
+            self.new_tree.detach(existing)?;
+        }
+        let change = self.new_tree.create_element(Some(W), "w:sectPrChange")?;
+        self.stamp_revision(change)?;
+        let old_sect_el = self.new_tree.create_element(Some(W), "w:sectPr")?;
+        for c in self.old_tree.elements(old_sect)? {
+            if let Some(name) = self.old_tree.name(c)?
+                && name.namespace == Some(W)
+                && matches!(
+                    name.local,
+                    "headerReference" | "footerReference" | "sectPrChange"
+                )
+            {
+                continue;
+            }
+            if let Some(imported) = self.import_node(c)? {
+                self.new_tree.append(old_sect_el, imported)?;
+            }
+        }
+        self.new_tree.append(change, old_sect_el)?;
+        self.new_tree.append(new_sect, change)?;
         Ok(())
     }
 
@@ -1611,6 +1967,7 @@ impl Ctx<'_> {
         old_rpr_node: Option<NodeId>,
         new_rpr_node: Option<NodeId>,
         rpr_changed: bool,
+        extra_old_style_props: &[StyleProp],
     ) -> Result<Option<NodeId>, Error> {
         if !rpr_changed {
             return match new_rpr_node {
@@ -1626,6 +1983,7 @@ impl Ctx<'_> {
         let change = self.new_tree.create_element(Some(W), "w:rPrChange")?;
         self.stamp_revision(change)?;
         let old_rpr = self.new_tree.create_element(Some(W), "w:rPr")?;
+        let mut entries: Vec<(usize, NodeId)> = Vec::new();
         if let Some(src_rpr) = old_rpr_node {
             for c in self.old_tree.elements(src_rpr)? {
                 if let Some(name) = self.old_tree.name(c)?
@@ -1635,10 +1993,31 @@ impl Ctx<'_> {
                 {
                     continue;
                 }
-                if let Some(imported) = self.import_node(c, false)? {
-                    self.new_tree.append(old_rpr, imported)?;
+                let pos = self
+                    .old_tree
+                    .name(c)?
+                    .and_then(|n| RPR_ORDER.iter().position(|&o| o == n.local))
+                    .unwrap_or(usize::MAX);
+                if let Some(imported) = self.import_node(c)? {
+                    entries.push((pos, imported));
                 }
             }
+        }
+        for sp in extra_old_style_props {
+            let pos = RPR_ORDER
+                .iter()
+                .position(|&o| o == sp.local)
+                .unwrap_or(usize::MAX);
+            for node in self
+                .new_tree
+                .parse_fragment(&sp.xml, &[("w", W), ("r", R_NS)])?
+            {
+                entries.push((pos, node));
+            }
+        }
+        entries.sort_by_key(|&(pos, _)| pos);
+        for (_, node) in entries {
+            self.new_tree.append(old_rpr, node)?;
         }
         self.new_tree.append(change, old_rpr)?;
         // `rPrChange` is always the last child of `w:rPr`.
@@ -1673,7 +2052,7 @@ impl Ctx<'_> {
             {
                 continue;
             }
-            if let Some(imported) = self.import_node(c, false)? {
+            if let Some(imported) = self.import_node(c)? {
                 self.new_tree.append(out, imported)?;
             }
         }
@@ -1699,9 +2078,12 @@ impl Ctx<'_> {
         old_rpr: Option<NodeId>,
         new_rpr: Option<NodeId>,
         rpr_changed: bool,
+        extra_old_style_props: &[StyleProp],
     ) -> Result<NodeId, Error> {
         let run = self.new_tree.create_element(Some(W), "w:r")?;
-        if let Some(rpr) = self.build_equal_rpr(old_rpr, new_rpr, rpr_changed)? {
+        if let Some(rpr) =
+            self.build_equal_rpr(old_rpr, new_rpr, rpr_changed, extra_old_style_props)?
+        {
             self.new_tree.append(run, rpr)?;
         }
         let t = self.make_text_elem("w:t", text)?;
@@ -1715,9 +2097,12 @@ impl Ctx<'_> {
         old_rpr: Option<NodeId>,
         new_rpr: Option<NodeId>,
         rpr_changed: bool,
+        extra_old_style_props: &[StyleProp],
     ) -> Result<NodeId, Error> {
         let run = self.new_tree.create_element(Some(W), "w:r")?;
-        if let Some(rpr) = self.build_equal_rpr(old_rpr, new_rpr, rpr_changed)? {
+        if let Some(rpr) =
+            self.build_equal_rpr(old_rpr, new_rpr, rpr_changed, extra_old_style_props)?
+        {
             self.new_tree.append(run, rpr)?;
         }
         let cloned = self.new_tree.deep_clone(special_in_new)?;
@@ -1780,21 +2165,28 @@ impl Ctx<'_> {
             let rpr = self.import_rpr_base_from_old(r)?;
             self.new_tree.append(run, rpr)?;
         }
-        if let Some(imported) = self.import_node(special_in_old, true)? {
+        if let Some(imported) = self.import_node(special_in_old)? {
             self.new_tree.append(run, imported)?;
         }
         Ok(run)
     }
 
-    /// Appends inserted opaque inline node(s) from `new_p`, wrapping their runs
-    /// or math elements in `<w:ins>` in schema-valid positions.
+    /// Appends inserted opaque inline node(s) from `new_p`, wrapping them in
+    /// `<w:ins>` in schema-valid positions.
     fn append_inserted_opaque(&mut self, new_p: NodeId, nodes: &[NodeId]) -> Result<(), Error> {
-        // If all nodes are `<w:r>` (e.g. a complex field or a drawing run),
-        // wrap them together in one `<w:ins>`.
-        let all_runs = nodes
-            .iter()
-            .all(|&n| self.new_tree.is(n, Some(W), "r").unwrap_or(false));
-        if all_runs && !nodes.is_empty() {
+        // Any `EG_ContentRunContent` element (`w:r`, `w:sdt`, `w:smartTag`,
+        // `w:customXml`, `w:dir`, `w:bdo`) can be wrapped directly in `<w:ins>`.
+        let all_wrappable = !nodes.is_empty()
+            && nodes.iter().all(|&n| {
+                self.new_tree.name(n).ok().flatten().is_some_and(|name| {
+                    name.namespace == Some(W)
+                        && matches!(
+                            name.local,
+                            "r" | "sdt" | "smartTag" | "customXml" | "dir" | "bdo"
+                        )
+                })
+            });
+        if all_wrappable {
             let ins = self.new_tree.create_element(Some(W), "w:ins")?;
             self.stamp_revision(ins)?;
             for &n in nodes {
@@ -1815,17 +2207,23 @@ impl Ctx<'_> {
     fn append_deleted_opaque(&mut self, new_p: NodeId, old_nodes: &[NodeId]) -> Result<(), Error> {
         let mut imported = Vec::new();
         for &n in old_nodes {
-            if let Some(imp) = self.import_node(n, true)? {
+            if let Some(imp) = self.import_node(n)? {
                 imported.push(imp);
             }
         }
         if imported.is_empty() {
             return Ok(());
         }
-        let all_runs = imported
-            .iter()
-            .all(|&n| self.new_tree.is(n, Some(W), "r").unwrap_or(false));
-        if all_runs {
+        let all_wrappable = imported.iter().all(|&n| {
+            self.new_tree.name(n).ok().flatten().is_some_and(|name| {
+                name.namespace == Some(W)
+                    && matches!(
+                        name.local,
+                        "r" | "sdt" | "smartTag" | "customXml" | "dir" | "bdo"
+                    )
+            })
+        });
+        if all_wrappable {
             let del = self.new_tree.create_element(Some(W), "w:del")?;
             self.stamp_revision(del)?;
             for n in imported {
@@ -1877,14 +2275,56 @@ impl Ctx<'_> {
 
         if !compatible {
             // Fast check if the two tables are still canonically identical.
-            if canon_element(self.old_tree, old_tbl, true)?
-                == canon_element(self.new_tree, new_tbl, true)?
+            if canon_element(self.old_tree, old_tbl, true, self.pkg, true)?
+                == canon_element(self.new_tree, new_tbl, true, self.pkg, false)?
             {
                 return Ok(false);
             }
             self.splice_deleted_block(old_tbl, container, Some(new_tbl))?;
             self.mark_inserted(new_tbl)?;
             return Ok(true);
+        }
+
+        let mut any_changed = false;
+
+        // Diff `w:tblPr`.
+        let old_tbl_pr = self.old_tree.child(old_tbl, Some(W), "tblPr")?;
+        let new_tbl_pr = self.new_tree.child(new_tbl, Some(W), "tblPr")?;
+        if canon_pr_children_excluding(self.old_tree, old_tbl_pr, &["tblPrChange"], self.pkg, true)?
+            != canon_pr_children_excluding(
+                self.new_tree,
+                new_tbl_pr,
+                &["tblPrChange"],
+                self.pkg,
+                false,
+            )?
+        {
+            self.record_table_pr_change(
+                old_tbl_pr,
+                new_tbl,
+                "w:tblPr",
+                "w:tblPrChange",
+                &["tblPrChange"],
+            )?;
+            self.format_changes += 1;
+            any_changed = true;
+        }
+
+        // Diff `w:tblGrid`.
+        let old_grid = self.old_tree.child(old_tbl, Some(W), "tblGrid")?;
+        let new_grid = self.new_tree.child(new_tbl, Some(W), "tblGrid")?;
+        if canon_pr_children_excluding(self.old_tree, old_grid, &["tblGridChange"], self.pkg, true)?
+            != canon_pr_children_excluding(
+                self.new_tree,
+                new_grid,
+                &["tblGridChange"],
+                self.pkg,
+                false,
+            )?
+        {
+            self.record_tbl_grid_change(old_grid, new_tbl)?;
+            self.format_changes += 1;
+            any_changed = true;
         }
 
         let old_sigs: Vec<String> = old_rows
@@ -1898,7 +2338,6 @@ impl Ctx<'_> {
 
         let ops = diff_slices(&old_sigs, &new_sigs);
         let hunks = group_hunks(&ops);
-        let mut any_changed = false;
 
         for hunk in hunks {
             match hunk {
@@ -1970,14 +2409,100 @@ impl Ctx<'_> {
             .filter(|&c| self.new_tree.is(c, Some(W), "tc").unwrap_or(false))
             .collect();
 
-        if old_cells.len() != new_cells.len() {
+        let spans_match = old_cells.len() == new_cells.len()
+            && old_cells.iter().zip(&new_cells).all(|(&oc, &nc)| {
+                cell_grid_span(self.old_tree, oc).unwrap_or(1)
+                    == cell_grid_span(self.new_tree, nc).unwrap_or(1)
+            });
+        if !spans_match {
             self.splice_deleted_row(old_row, new_tbl, Some(new_row))?;
             self.mark_row_inserted(new_row)?;
             return Ok(true);
         }
 
         let mut any_changed = false;
+
+        // Diff `w:tblPrEx` on the row.
+        let old_pr_ex = self.old_tree.child(old_row, Some(W), "tblPrEx")?;
+        let new_pr_ex = self.new_tree.child(new_row, Some(W), "tblPrEx")?;
+        if canon_pr_children_excluding(
+            self.old_tree,
+            old_pr_ex,
+            &["tblPrExChange"],
+            self.pkg,
+            true,
+        )? != canon_pr_children_excluding(
+            self.new_tree,
+            new_pr_ex,
+            &["tblPrExChange"],
+            self.pkg,
+            false,
+        )? {
+            self.record_table_pr_change(
+                old_pr_ex,
+                new_row,
+                "w:tblPrEx",
+                "w:tblPrExChange",
+                &["tblPrExChange"],
+            )?;
+            self.format_changes += 1;
+            any_changed = true;
+        }
+
+        // Diff `w:trPr` on the row.
+        let old_tr_pr = self.old_tree.child(old_row, Some(W), "trPr")?;
+        let new_tr_pr = self.new_tree.child(new_row, Some(W), "trPr")?;
+        if canon_pr_children_excluding(
+            self.old_tree,
+            old_tr_pr,
+            &["ins", "del", "trPrChange"],
+            self.pkg,
+            true,
+        )? != canon_pr_children_excluding(
+            self.new_tree,
+            new_tr_pr,
+            &["ins", "del", "trPrChange"],
+            self.pkg,
+            false,
+        )? {
+            self.record_table_pr_change(
+                old_tr_pr,
+                new_row,
+                "w:trPr",
+                "w:trPrChange",
+                &["ins", "del", "trPrChange"],
+            )?;
+            self.format_changes += 1;
+            any_changed = true;
+        }
+
         for (oc, nc) in old_cells.into_iter().zip(new_cells) {
+            // Diff `w:tcPr` on the cell.
+            let old_tc_pr = self.old_tree.child(oc, Some(W), "tcPr")?;
+            let new_tc_pr = self.new_tree.child(nc, Some(W), "tcPr")?;
+            if canon_pr_children_excluding(
+                self.old_tree,
+                old_tc_pr,
+                &["cellIns", "cellDel", "cellMerge", "tcPrChange"],
+                self.pkg,
+                true,
+            )? != canon_pr_children_excluding(
+                self.new_tree,
+                new_tc_pr,
+                &["cellIns", "cellDel", "cellMerge", "tcPrChange"],
+                self.pkg,
+                false,
+            )? {
+                self.record_table_pr_change(
+                    old_tc_pr,
+                    nc,
+                    "w:tcPr",
+                    "w:tcPrChange",
+                    &["cellIns", "cellDel", "cellMerge", "tcPrChange"],
+                )?;
+                self.format_changes += 1;
+                any_changed = true;
+            }
             let s = self.diff_block_container(oc, nc, false)?;
             if s.changed > 0 || s.inserted > 0 || s.deleted > 0 {
                 any_changed = true;
@@ -1986,13 +2511,104 @@ impl Ctx<'_> {
         Ok(any_changed)
     }
 
+    /// Records a `<w:*PrChange>` inside `new_owner`'s `<w:*Pr>` (`tblPr`,
+    /// `tblPrEx`, `trPr`, or `tcPr`).
+    fn record_table_pr_change(
+        &mut self,
+        old_pr: Option<NodeId>,
+        new_owner: NodeId,
+        pr_qname: &str,
+        change_qname: &str,
+        skip: &[&str],
+    ) -> Result<(), Error> {
+        let pr_local = pr_qname.strip_prefix("w:").unwrap_or(pr_qname);
+        let change_local = change_qname.strip_prefix("w:").unwrap_or(change_qname);
+        let pr = match self.new_tree.child(new_owner, Some(W), pr_local)? {
+            Some(p) => p,
+            None => {
+                let p = self.new_tree.create_element(Some(W), pr_qname)?;
+                if pr_local == "trPr" {
+                    match self.new_tree.child(new_owner, Some(W), "tblPrEx")? {
+                        Some(ex) => self.new_tree.insert_after(ex, p)?,
+                        None => self.new_tree.insert(new_owner, 0, p)?,
+                    }
+                } else {
+                    self.new_tree.insert(new_owner, 0, p)?;
+                }
+                p
+            }
+        };
+        if let Some(existing) = self.new_tree.child(pr, Some(W), change_local)? {
+            self.new_tree.detach(existing)?;
+        }
+        let change = self.new_tree.create_element(Some(W), change_qname)?;
+        self.stamp_revision(change)?;
+        let inner = self.new_tree.create_element(Some(W), pr_qname)?;
+        if let Some(src_pr) = old_pr {
+            for c in self.old_tree.elements(src_pr)? {
+                if let Some(name) = self.old_tree.name(c)?
+                    && name.namespace == Some(W)
+                    && skip.contains(&name.local)
+                {
+                    continue;
+                }
+                if let Some(imported) = self.import_node(c)? {
+                    self.new_tree.append(inner, imported)?;
+                }
+            }
+        }
+        self.new_tree.append(change, inner)?;
+        self.new_tree.append(pr, change)?;
+        Ok(())
+    }
+
+    /// Records `<w:tblGridChange w:id="...">` inside `new_tbl`'s `<w:tblGrid>`.
+    /// Per ECMA-376 (`CT_TblGridChange`), `tblGridChange` carries only `w:id`
+    /// (no `w:author` or `w:date`).
+    fn record_tbl_grid_change(
+        &mut self,
+        old_grid: Option<NodeId>,
+        new_tbl: NodeId,
+    ) -> Result<(), Error> {
+        let grid = match self.new_tree.child(new_tbl, Some(W), "tblGrid")? {
+            Some(g) => g,
+            None => {
+                let g = self.new_tree.create_element(Some(W), "w:tblGrid")?;
+                match self.new_tree.child(new_tbl, Some(W), "tblPr")? {
+                    Some(pr) => self.new_tree.insert_after(pr, g)?,
+                    None => self.new_tree.insert(new_tbl, 0, g)?,
+                }
+                g
+            }
+        };
+        if let Some(existing) = self.new_tree.child(grid, Some(W), "tblGridChange")? {
+            self.new_tree.detach(existing)?;
+        }
+        let change = self.new_tree.create_element(Some(W), "w:tblGridChange")?;
+        self.new_tree
+            .set_attribute(change, Some(W), "w:id", &self.ids.revision().to_string())?;
+        let inner = self.new_tree.create_element(Some(W), "w:tblGrid")?;
+        if let Some(src_grid) = old_grid {
+            for c in self.old_tree.elements(src_grid)? {
+                if self.old_tree.is(c, Some(W), "gridCol")?
+                    && let Some(imported) = self.import_node(c)?
+                {
+                    self.new_tree.append(inner, imported)?;
+                }
+            }
+        }
+        self.new_tree.append(change, inner)?;
+        self.new_tree.append(grid, change)?;
+        Ok(())
+    }
+
     fn splice_deleted_row(
         &mut self,
         old_row: NodeId,
         new_tbl: NodeId,
         anchor: Option<NodeId>,
     ) -> Result<(), Error> {
-        if let Some(imported) = self.import_node(old_row, true)? {
+        if let Some(imported) = self.import_node(old_row)? {
             self.insert_at(new_tbl, anchor, imported)?;
             self.mark_row_deleted(imported)?;
         }
@@ -2071,7 +2687,7 @@ impl Ctx<'_> {
         new_container: NodeId,
         anchor: Option<NodeId>,
     ) -> Result<(), Error> {
-        if let Some(imported) = self.import_node(old_block, true)? {
+        if let Some(imported) = self.import_node(old_block)? {
             self.insert_at(new_container, anchor, imported)?;
             revise::mark_deleted(self.new_tree, imported, self.track, self.ids)?;
         }
@@ -2267,10 +2883,11 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// Safely copies a node from `old_tree` into `new_tree`, stripping
-    /// conflicting bookmark/comment/revision markers and dangling relationship
-    /// references so the result is always ECMA-376 valid.
-    fn import_node(&mut self, src: NodeId, for_deletion: bool) -> Result<Option<NodeId>, Error> {
+    /// Copies a node from `old_tree` into `new_tree`, preserving content
+    /// needed by Reject while importing/remapping package relationships,
+    /// styles, numbering, notes, comments, bookmarks, and drawing IDs so the
+    /// result is ECMA-376 valid with zero dangling references or ID collisions.
+    fn import_node(&mut self, src: NodeId) -> Result<Option<NodeId>, Error> {
         match self.old_tree.kind(src)? {
             NodeKind::Text | NodeKind::CData => {
                 let Some(txt) = self.old_tree.text(src)? else {
@@ -2283,37 +2900,65 @@ impl Ctx<'_> {
                     return Ok(None);
                 };
                 if name.namespace == Some(W) {
-                    // Never import bookmarks, comment markers, or old revision
-                    // change records that could collide with `new_tree`.
-                    if matches!(
-                        name.local,
-                        "bookmarkStart"
-                            | "bookmarkEnd"
-                            | "commentRangeStart"
-                            | "commentRangeEnd"
-                            | "commentReference"
-                            | "proofErr"
-                            | "permStart"
-                            | "permEnd"
-                            | "sectPr"
-                    ) || name.local.ends_with("Change")
+                    // Strip transient proofing/permission markers and old
+                    // property-change records.
+                    if matches!(name.local, "proofErr" | "permStart" | "permEnd")
+                        || name.local.ends_with("Change")
                     {
                         return Ok(None);
                     }
-                    // Strip footnote/endnote references when deleting from old
-                    // so we don't reference notes missing from `new`.
-                    if for_deletion
-                        && matches!(name.local, "footnoteReference" | "endnoteReference")
-                    {
-                        return Ok(None);
+                    // For `bookmarkEnd`, only emit it if its matching
+                    // `bookmarkStart` was imported.
+                    if name.local == "bookmarkEnd" {
+                        let old_id = self
+                            .old_tree
+                            .attribute(src, Some(W), "id")?
+                            .map(|v| v.into_owned())
+                            .unwrap_or_default();
+                        let Some(mapped_id) = self.pkg.map_bookmark_end(&old_id) else {
+                            return Ok(None);
+                        };
+                        let dst = self.new_tree.create_element(Some(W), "w:bookmarkEnd")?;
+                        self.new_tree
+                            .set_attribute(dst, Some(W), "w:id", &mapped_id)?;
+                        return Ok(Some(dst));
                     }
-                    // Strip drawings/pict/object whose relationship doesn't
-                    // match in `new`.
-                    if for_deletion
-                        && matches!(name.local, "drawing" | "pict" | "object")
-                        && !self.all_rels_valid_in_new(src)?
-                    {
-                        return Ok(None);
+                    if name.local == "bookmarkStart" {
+                        let old_id = self
+                            .old_tree
+                            .attribute(src, Some(W), "id")?
+                            .map(|v| v.into_owned())
+                            .unwrap_or_default();
+                        let old_name = self
+                            .old_tree
+                            .attribute(src, Some(W), "name")?
+                            .map(|v| v.into_owned());
+                        let (new_id, new_name) =
+                            self.pkg
+                                .map_bookmark_start(&old_id, old_name.as_deref(), self.ids);
+                        let dst = self.new_tree.create_element(Some(W), "w:bookmarkStart")?;
+                        self.new_tree.set_attribute(dst, Some(W), "w:id", &new_id)?;
+                        if let Some(nn) = new_name {
+                            self.new_tree.set_attribute(dst, Some(W), "w:name", &nn)?;
+                        }
+                        for attr in self.old_tree.attributes(src)? {
+                            if attr.name.namespace == Some(W)
+                                && matches!(attr.name.local, "id" | "name")
+                            {
+                                continue;
+                            }
+                            if is_transient_attr(attr.name.namespace, attr.name.local) {
+                                continue;
+                            }
+                            let aqname = attr_qname(&attr.name);
+                            self.new_tree.set_attribute(
+                                dst,
+                                attr.name.namespace,
+                                &aqname,
+                                &attr.value,
+                            )?;
+                        }
+                        return Ok(Some(dst));
                     }
                 }
 
@@ -2331,37 +2976,101 @@ impl Ctx<'_> {
 
                 let dst = self.new_tree.create_element(name.namespace, &qname)?;
 
+                let is_drawing_id_elem = (name.namespace == Some(WP_NS) && name.local == "docPr")
+                    || name.local == "cNvPr";
+
                 for attr in self.old_tree.attributes(src)? {
                     if is_transient_attr(attr.name.namespace, attr.name.local) {
                         continue;
                     }
-                    // Skip broken `r:id` on hyperlinks (the hyperlink keeps
-                    // its text/anchor cleanly without a dangling rel).
+                    let aqname = attr_qname(&attr.name);
+
+                    // Remap relationship attributes (`r:id`, `r:embed`, `r:link`)
+                    // by importing or reusing the target in `out_doc`.
                     if attr.name.namespace == Some(R_NS)
                         && matches!(attr.name.local, "id" | "embed" | "link")
-                        && !self.rel_matches_new(&attr.value)
                     {
+                        if let Some(mapped) = self.pkg.import_rel(&attr.value) {
+                            self.new_tree.set_attribute(
+                                dst,
+                                attr.name.namespace,
+                                &aqname,
+                                &mapped,
+                            )?;
+                        }
                         continue;
                     }
-                    let aqname = if attr.name.prefix.is_empty() {
-                        if attr.name.namespace == Some(W) {
-                            format!("w:{}", attr.name.local)
-                        } else if attr.name.namespace == Some(XML_NS) {
-                            format!("xml:{}", attr.name.local)
-                        } else if attr.name.namespace == Some(R_NS) {
-                            format!("r:{}", attr.name.local)
-                        } else {
-                            attr.name.local.to_string()
+
+                    // Remap drawing IDs (`wp:docPr/@id`, `pic:cNvPr/@id`, etc.)
+                    // to fresh package-unique IDs.
+                    if is_drawing_id_elem
+                        && attr.name.namespace.is_none()
+                        && attr.name.local == "id"
+                    {
+                        let fresh = self.ids.drawing().to_string();
+                        self.new_tree
+                            .set_attribute(dst, attr.name.namespace, &aqname, &fresh)?;
+                        continue;
+                    }
+
+                    // Remap note and comment reference IDs.
+                    if name.namespace == Some(W)
+                        && attr.name.namespace == Some(W)
+                        && attr.name.local == "id"
+                    {
+                        if name.local == "footnoteReference" {
+                            let mapped = self.pkg.map_footnote_id(&attr.value);
+                            self.new_tree.set_attribute(
+                                dst,
+                                attr.name.namespace,
+                                &aqname,
+                                &mapped,
+                            )?;
+                            continue;
                         }
-                    } else {
-                        format!("{}:{}", attr.name.prefix, attr.name.local)
-                    };
+                        if name.local == "endnoteReference" {
+                            let mapped = self.pkg.map_endnote_id(&attr.value);
+                            self.new_tree.set_attribute(
+                                dst,
+                                attr.name.namespace,
+                                &aqname,
+                                &mapped,
+                            )?;
+                            continue;
+                        }
+                        if matches!(
+                            name.local,
+                            "commentRangeStart" | "commentRangeEnd" | "commentReference"
+                        ) {
+                            let mapped = self.pkg.map_comment_id(&attr.value);
+                            self.new_tree.set_attribute(
+                                dst,
+                                attr.name.namespace,
+                                &aqname,
+                                &mapped,
+                            )?;
+                            continue;
+                        }
+                    }
+
+                    // Ensure referenced style and numbering definitions are imported.
+                    if name.namespace == Some(W)
+                        && attr.name.namespace == Some(W)
+                        && attr.name.local == "val"
+                    {
+                        if matches!(name.local, "pStyle" | "rStyle" | "tblStyle") {
+                            self.pkg.ensure_style(&attr.value);
+                        } else if name.local == "numId" {
+                            self.pkg.ensure_num(&attr.value);
+                        }
+                    }
+
                     self.new_tree
                         .set_attribute(dst, attr.name.namespace, &aqname, &attr.value)?;
                 }
 
                 for c in self.old_tree.children(src)? {
-                    if let Some(child) = self.import_node(c, for_deletion)? {
+                    if let Some(child) = self.import_node(c)? {
                         self.new_tree.append(dst, child)?;
                     }
                 }
@@ -2370,30 +3079,33 @@ impl Ctx<'_> {
             _ => Ok(None),
         }
     }
+}
 
-    fn rel_matches_new(&self, rid: &str) -> bool {
-        match (self.old_rels.get(rid), self.new_rels.get(rid)) {
-            (Some(a), Some(b)) => a == b,
-            _ => false,
+fn attr_qname(name: &crate::xml::Name<'_>) -> String {
+    if name.prefix.is_empty() {
+        if name.namespace == Some(W) {
+            format!("w:{}", name.local)
+        } else if name.namespace == Some(XML_NS) {
+            format!("xml:{}", name.local)
+        } else if name.namespace == Some(R_NS) {
+            format!("r:{}", name.local)
+        } else {
+            name.local.to_string()
         }
+    } else {
+        format!("{}:{}", name.prefix, name.local)
     }
+}
 
-    fn all_rels_valid_in_new(&self, root: NodeId) -> Result<bool, Error> {
-        for n in std::iter::once(root).chain(self.old_tree.descendants(root)?) {
-            if !self.old_tree.is_element(n)? {
-                continue;
-            }
-            for attr in self.old_tree.attributes(n)? {
-                if attr.name.namespace == Some(R_NS)
-                    && matches!(attr.name.local, "id" | "embed" | "link")
-                    && !self.rel_matches_new(&attr.value)
-                {
-                    return Ok(false);
-                }
-            }
-        }
-        Ok(true)
+fn cell_grid_span(tree: &Tree, tc: NodeId) -> Result<usize, Error> {
+    if let Some(tcpr) = tree.child(tc, Some(W), "tcPr")?
+        && let Some(gs) = tree.child(tcpr, Some(W), "gridSpan")?
+        && let Some(val) = tree.attribute(gs, Some(W), "val")?
+        && let Ok(n) = val.trim().parse::<usize>()
+    {
+        return Ok(n.max(1));
     }
+    Ok(1)
 }
 
 // ---------------------------------------------------------------------------

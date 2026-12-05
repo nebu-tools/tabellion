@@ -134,3 +134,38 @@ fn cli_compare_missing_file_exits_with_3() {
         .unwrap();
     assert_eq!(output.status.code(), Some(3));
 }
+
+#[test]
+fn cli_compare_rejects_invalid_date_without_writing_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = sample_path();
+    let out = dir.path().join("bad-date.docx");
+    let output = tabellion()
+        .args([
+            "compare",
+            sample.to_str().unwrap(),
+            sample.to_str().unwrap(),
+            out.to_str().unwrap(),
+            "--author",
+            "A & <B> \"C\"",
+            "--date",
+            "bad & <date> \"quoted\"",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "expected non-zero exit for invalid date, got {:?}",
+        output.status
+    );
+    assert!(
+        !out.exists(),
+        "invalid date must not write schema-invalid output file"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("invalid tracking date"),
+        "expected clear date validation error, got: {stderr}"
+    );
+}

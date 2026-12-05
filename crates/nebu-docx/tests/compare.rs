@@ -89,6 +89,17 @@ fn assert_invariants(old: &Document, new: &Document, diff: &Document) {
     settle(&mut expected_new, true, None).unwrap();
     let mut settled_accept = Document::from_bytes(diff_bytes.clone()).unwrap();
     settle(&mut settled_accept, true, None).unwrap();
+    let accept_bytes = settled_accept.to_bytes().unwrap();
+    let accept_errs = support::xsd::validate_docx(&accept_bytes);
+    assert!(
+        accept_errs.is_empty(),
+        "XSD errors after settle(accept): {accept_errs:#?}"
+    );
+    let accept_xml = String::from_utf8(support::entry(&accept_bytes, "word/document.xml")).unwrap();
+    assert!(
+        !accept_xml.contains("PrChange") && !accept_xml.contains("tblGridChange"),
+        "pending property change after settle(accept): {accept_xml}"
+    );
     assert_eq!(
         visible_text(&mut settled_accept, Revisions::Accepted),
         visible_text(&mut expected_new, Revisions::Accepted),
@@ -105,6 +116,17 @@ fn assert_invariants(old: &Document, new: &Document, diff: &Document) {
     settle(&mut expected_old, true, None).unwrap();
     let mut settled_reject = Document::from_bytes(diff_bytes).unwrap();
     settle(&mut settled_reject, false, None).unwrap();
+    let reject_bytes = settled_reject.to_bytes().unwrap();
+    let reject_errs = support::xsd::validate_docx(&reject_bytes);
+    assert!(
+        reject_errs.is_empty(),
+        "XSD errors after settle(reject): {reject_errs:#?}"
+    );
+    let reject_xml = String::from_utf8(support::entry(&reject_bytes, "word/document.xml")).unwrap();
+    assert!(
+        !reject_xml.contains("PrChange") && !reject_xml.contains("tblGridChange"),
+        "pending property change after settle(reject): {reject_xml}"
+    );
     assert_eq!(
         visible_text(&mut settled_reject, Revisions::Accepted),
         visible_text(&mut expected_old, Revisions::Accepted),
@@ -570,5 +592,476 @@ proptest! {
         let new = doc_with_body(&render_blocks(&new_blocks));
         let (diff, _report) = compare(&old, &new, &fixed_opts("PropTester")).unwrap();
         assert_invariants(&old, &new, &diff);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Regression tests for PR #51 review findings (all 6 P1 + 2 P2)
+// ---------------------------------------------------------------------------
+
+fn replace_part(d: &Document, part: &str, value: Vec<u8>) -> Document {
+    let mut entries = support::entries(&d.to_bytes().unwrap());
+    if let Some((_, v)) = entries.iter_mut().find(|(n, _)| n == part) {
+        *v = value;
+    } else {
+        entries.push((part.into(), value));
+    }
+    let refs: Vec<(&str, &[u8])> = entries
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_slice()))
+        .collect();
+    Document::from_bytes(support::zip(&refs, false)).unwrap()
+}
+
+fn doc_xml(d: &Document) -> String {
+    String::from_utf8(support::entry(&d.to_bytes().unwrap(), "word/document.xml")).unwrap()
+}
+
+fn settled_doc_xml(diff: &Document, accept: bool) -> String {
+    let mut d = Document::from_bytes(diff.to_bytes().unwrap()).unwrap();
+    settle(&mut d, accept, None).unwrap();
+    let bytes = d.to_bytes().unwrap();
+    let errs = support::xsd::validate_docx(&bytes);
+    assert!(
+        errs.is_empty(),
+        "XSD errors after settle({accept}): {errs:#?}"
+    );
+    String::from_utf8(support::entry(&bytes, "word/document.xml")).unwrap()
+}
+
+fn with_link(d: Document, rid: &str, target: &str) -> Document {
+    let rels = String::from_utf8(support::entry(
+        &d.to_bytes().unwrap(),
+        "word/_rels/document.xml.rels",
+    ))
+    .unwrap();
+    replace_part(
+        &d,
+        "word/_rels/document.xml.rels",
+        rels.replace(
+            "</Relationships>",
+            &format!(
+                "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{target}\" TargetMode=\"External\"/></Relationships>"
+            ),
+        )
+        .into_bytes(),
+    )
+}
+
+fn picture_run(id: u32, rid: &str) -> String {
+    format!(
+        r#"<w:r><w:drawing><wp:inline xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><wp:extent cx="1000" cy="1000"/><wp:docPr id="{id}" name="picture"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="picture"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    )
+}
+
+fn with_image(d: Document, rid: &str, width: u32) -> Document {
+    let rels = String::from_utf8(support::entry(
+        &d.to_bytes().unwrap(),
+        "word/_rels/document.xml.rels",
+    ))
+    .unwrap();
+    let d = replace_part(
+        &d,
+        "word/_rels/document.xml.rels",
+        rels.replace(
+            "</Relationships>",
+            &format!(
+                "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image1.png\"/></Relationships>"
+            ),
+        )
+        .into_bytes(),
+    );
+    let ct = String::from_utf8(support::entry(
+        &d.to_bytes().unwrap(),
+        "[Content_Types].xml",
+    ))
+    .unwrap();
+    let d = replace_part(
+        &d,
+        "[Content_Types].xml",
+        ct.replace(
+            "</Types>",
+            "<Default Extension=\"png\" ContentType=\"image/png\"/></Types>",
+        )
+        .into_bytes(),
+    );
+    replace_part(&d, "word/media/image1.png", support::png(width, 10))
+}
+
+#[test]
+fn formatting_revisions_settle_both_accept_and_reject() {
+    let old = doc_with_body(
+        r#"<w:p><w:pPr><w:jc w:val="left"/></w:pPr><w:r><w:rPr><w:i/></w:rPr><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let new = doc_with_body(
+        r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let (diff, report) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_eq!(report.blocks_changed, 1);
+    assert_eq!(report.format_changes, 2);
+    assert_invariants(&old, &new, &diff);
+
+    let accepted = settled_doc_xml(&diff, true);
+    assert!(!accepted.contains("rPrChange") && !accepted.contains("pPrChange"));
+    assert!(accepted.contains(r#"w:val="right""#) && accepted.contains("<w:b/>"));
+    assert!(!accepted.contains(r#"w:val="left""#) && !accepted.contains("<w:i/>"));
+
+    let rejected = settled_doc_xml(&diff, false);
+    assert!(!rejected.contains("rPrChange") && !rejected.contains("pPrChange"));
+    assert!(rejected.contains(r#"w:val="left""#) && rejected.contains("<w:i/>"));
+    assert!(!rejected.contains(r#"w:val="right""#) && !rejected.contains("<w:b/>"));
+}
+
+#[test]
+fn existing_format_revisions_are_accepted_before_compare() {
+    let old = doc_with_body(
+        r#"<w:p><w:r><w:rPr><w:b/><w:rPrChange w:id="2" w:author="Previous" w:date="2026-01-01T00:00:00Z"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let (diff, report) = compare(&old, &old, &fixed_opts("Editor")).unwrap();
+    assert_eq!(report.blocks_changed, 0);
+    let xml = doc_xml(&diff);
+    assert!(
+        !xml.contains("Previous"),
+        "pre-existing format revision survived: {xml}"
+    );
+    assert!(!xml.contains("rPrChange"), "rPrChange survived: {xml}");
+    assert!(xml.contains("<w:b/>"));
+}
+
+#[test]
+fn deleted_hyperlink_relationship_survives_reject() {
+    let old = with_link(
+        doc_with_body(
+            r#"<w:p><w:r><w:t>same</w:t></w:r><w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#,
+        ),
+        "rId9",
+        "https://old.example/",
+    );
+    let new = doc_with_body(r#"<w:p><w:r><w:t>same</w:t></w:r></w:p>"#);
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+
+    let rejected = settled_doc_xml(&diff, false);
+    assert!(
+        rejected.contains(r#"r:id="rId9""#),
+        "lost hyperlink r:id: {rejected}"
+    );
+    let rels = String::from_utf8(support::entry(
+        &diff.to_bytes().unwrap(),
+        "word/_rels/document.xml.rels",
+    ))
+    .unwrap();
+    assert!(
+        rels.contains("https://old.example/"),
+        "missing imported rel: {rels}"
+    );
+}
+
+#[test]
+fn deleted_image_and_media_part_survive_reject() {
+    let old = with_image(
+        doc_with_body(&format!(
+            "<w:p>{}</w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>",
+            picture_run(1, "rId9")
+        )),
+        "rId9",
+        10,
+    );
+    let new = doc_with_body("<w:p><w:r><w:t>keep</w:t></w:r></w:p>");
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+
+    let rejected = settled_doc_xml(&diff, false);
+    assert!(
+        rejected.contains("w:drawing"),
+        "reject lost deleted image: {rejected}"
+    );
+    assert_eq!(
+        support::entry(&diff.to_bytes().unwrap(), "word/media/image1.png"),
+        support::png(10, 10)
+    );
+}
+
+#[test]
+fn deleted_footnote_reference_and_bookmark_survive_reject() {
+    let old = doc_with_body(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="gone"/><w:r><w:t>gone</w:t><w:footnoteReference w:id="1"/></w:r><w:bookmarkEnd w:id="1"/></w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>"#,
+    );
+    let new = doc_with_body(r#"<w:p><w:r><w:t>keep</w:t></w:r></w:p>"#);
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+
+    let rejected = settled_doc_xml(&diff, false);
+    assert!(
+        rejected.contains("footnoteReference"),
+        "lost footnoteReference: {rejected}"
+    );
+    assert!(
+        rejected.contains("bookmarkStart"),
+        "lost bookmarkStart: {rejected}"
+    );
+    assert!(
+        rejected.contains("bookmarkEnd"),
+        "lost bookmarkEnd: {rejected}"
+    );
+}
+
+#[test]
+fn imported_drawing_ids_are_deduplicated() {
+    let old = with_image(
+        doc_with_body(&format!(
+            "<w:p><w:r><w:t>gone</w:t></w:r>{}</w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>",
+            picture_run(1, "rId9")
+        )),
+        "rId9",
+        10,
+    );
+    let new = with_image(
+        doc_with_body(&format!(
+            "<w:p><w:r><w:t>keep</w:t></w:r>{}</w:p>",
+            picture_run(1, "rId9")
+        )),
+        "rId9",
+        10,
+    );
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+    let xml = doc_xml(&diff);
+    assert_eq!(
+        xml.matches(r#"<wp:docPr id="1""#).count(),
+        1,
+        "colliding docPr ids in {xml}"
+    );
+}
+
+#[test]
+fn cross_document_style_and_numbering_definitions_are_imported() {
+    let old = doc_with_body(
+        r#"<w:p><w:pPr><w:pStyle w:val="OnlyOld"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="99"/></w:numPr></w:pPr><w:r><w:t>gone</w:t></w:r></w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>"#,
+    );
+    let styles =
+        String::from_utf8(support::entry(&old.to_bytes().unwrap(), "word/styles.xml")).unwrap();
+    let old = replace_part(
+        &old,
+        "word/styles.xml",
+        styles
+            .replace(
+                "</w:styles>",
+                r#"<w:style w:type="paragraph" w:styleId="OnlyOld"><w:name w:val="Only Old"/><w:rPr><w:b/></w:rPr></w:style></w:styles>"#,
+            )
+            .into_bytes(),
+    );
+    let nums = String::from_utf8(support::entry(
+        &old.to_bytes().unwrap(),
+        "word/numbering.xml",
+    ))
+    .unwrap();
+    let old = replace_part(
+        &old,
+        "word/numbering.xml",
+        nums.replace(
+            "</w:numbering>",
+            r#"<w:num w:numId="99"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+        )
+        .into_bytes(),
+    );
+    let new = doc_with_body("<w:p><w:r><w:t>keep</w:t></w:r></w:p>");
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+
+    let out_bytes = diff.to_bytes().unwrap();
+    let out_styles = String::from_utf8(support::entry(&out_bytes, "word/styles.xml")).unwrap();
+    let out_nums = String::from_utf8(support::entry(&out_bytes, "word/numbering.xml")).unwrap();
+    assert!(
+        out_styles.contains(r#"w:styleId="OnlyOld""#),
+        "missing OnlyOld style"
+    );
+    assert!(out_nums.contains(r#"w:numId="99""#), "missing numId 99");
+}
+
+#[test]
+fn hyperlink_target_and_image_bytes_changes_are_tracked() {
+    let link_body =
+        r#"<w:p><w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#;
+    let old_link = with_link(doc_with_body(link_body), "rId9", "https://old.example/");
+    let new_link = with_link(doc_with_body(link_body), "rId9", "https://new.example/");
+    let (diff_link, rep_link) = compare(&old_link, &new_link, &fixed_opts("Editor")).unwrap();
+    assert_eq!(rep_link.blocks_changed, 1);
+    assert_invariants(&old_link, &new_link, &diff_link);
+    let rels = String::from_utf8(support::entry(
+        &diff_link.to_bytes().unwrap(),
+        "word/_rels/document.xml.rels",
+    ))
+    .unwrap();
+    assert!(rels.contains("https://old.example/") && rels.contains("https://new.example/"));
+
+    let img_body = format!("<w:p>{}</w:p>", picture_run(1, "rId9"));
+    let old_img = with_image(doc_with_body(&img_body), "rId9", 10);
+    let new_img = with_image(doc_with_body(&img_body), "rId9", 20);
+    let (diff_img, rep_img) = compare(&old_img, &new_img, &fixed_opts("Editor")).unwrap();
+    assert_eq!(rep_img.blocks_changed, 1);
+    assert_invariants(&old_img, &new_img, &diff_img);
+}
+
+#[test]
+fn style_definition_only_change_is_tracked_and_settles() {
+    let old = doc_with_body(
+        r#"<w:p><w:pPr><w:pStyle w:val="BodyText"/></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let styles =
+        String::from_utf8(support::entry(&old.to_bytes().unwrap(), "word/styles.xml")).unwrap();
+    let changed = styles.replace(r#"w:val="22""#, r#"w:val="40""#);
+    assert_ne!(styles, changed);
+    let new = replace_part(&old, "word/styles.xml", changed.into_bytes());
+
+    let (diff, report) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert!(
+        report.blocks_changed > 0,
+        "style defaults change invisible: {report:?}"
+    );
+    assert!(report.format_changes > 0);
+    assert_invariants(&old, &new, &diff);
+
+    let rejected = settled_doc_xml(&diff, false);
+    assert!(
+        rejected.contains(r#"w:val="22""#),
+        "reject did not restore old sz=22: {rejected}"
+    );
+}
+
+#[test]
+fn section_and_paragraph_mark_properties_are_tracked_and_settle() {
+    // Paragraph section change
+    let old_ps = doc_with_body(
+        r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="10000"/></w:sectPr></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let new_ps = doc_with_body(
+        r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="12000"/></w:sectPr></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let (diff_ps, rep_ps) = compare(&old_ps, &new_ps, &fixed_opts("Editor")).unwrap();
+    assert_eq!(rep_ps.blocks_changed, 1);
+    assert_invariants(&old_ps, &new_ps, &diff_ps);
+    assert!(settled_doc_xml(&diff_ps, true).contains("12000"));
+    assert!(settled_doc_xml(&diff_ps, false).contains("10000"));
+
+    // Body section change
+    let old_bs = doc_with_body("<w:p/>");
+    let old_bs_xml = doc_xml(&old_bs);
+    let new_bs = replace_part(
+        &old_bs,
+        "word/document.xml",
+        old_bs_xml
+            .replace(r#"w:w="11906""#, r#"w:w="15000""#)
+            .into_bytes(),
+    );
+    let (diff_bs, rep_bs) = compare(&old_bs, &new_bs, &fixed_opts("Editor")).unwrap();
+    assert!(rep_bs.format_changes > 0);
+    assert_invariants(&old_bs, &new_bs, &diff_bs);
+    assert!(settled_doc_xml(&diff_bs, true).contains("15000"));
+    assert!(settled_doc_xml(&diff_bs, false).contains("11906"));
+
+    // Paragraph mark rPr change
+    let old_pr = doc_with_body(
+        r#"<w:p><w:pPr><w:rPr><w:i/></w:rPr></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let new_pr = doc_with_body(
+        r#"<w:p><w:pPr><w:rPr><w:b/></w:rPr></w:pPr><w:r><w:t>same</w:t></w:r></w:p>"#,
+    );
+    let (diff_pr, rep_pr) = compare(&old_pr, &new_pr, &fixed_opts("Editor")).unwrap();
+    assert_eq!(rep_pr.blocks_changed, 1);
+    assert_invariants(&old_pr, &new_pr, &diff_pr);
+    assert!(settled_doc_xml(&diff_pr, true).contains("<w:b/>"));
+    assert!(settled_doc_xml(&diff_pr, false).contains("<w:i/>"));
+
+    // Deleted paragraph with sectPr survives Reject
+    let old_del_s = doc_with_body(
+        r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="10000"/></w:sectPr></w:pPr><w:r><w:t>gone</w:t></w:r></w:p><w:p><w:r><w:t>keep</w:t></w:r></w:p>"#,
+    );
+    let new_del_s = doc_with_body(r#"<w:p><w:r><w:t>keep</w:t></w:r></w:p>"#);
+    let (diff_ds, _) = compare(&old_del_s, &new_del_s, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old_del_s, &new_del_s, &diff_ds);
+    assert!(settled_doc_xml(&diff_ds, false).contains("10000"));
+    assert!(!settled_doc_xml(&diff_ds, true).contains("10000"));
+}
+
+#[test]
+fn table_properties_are_tracked_and_settle() {
+    let mk = |tcpr: &str, grid: &str| {
+        doc_with_body(&format!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="{grid}"/></w:tblGrid><w:tr><w:tc><w:tcPr>{tcpr}</w:tcPr><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        ))
+    };
+    let old = mk(r#"<w:shd w:val="clear" w:fill="FF0000"/>"#, "1000");
+    let new = mk(r#"<w:shd w:val="clear" w:fill="0000FF"/>"#, "2000");
+    let (diff, report) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_eq!(report.blocks_changed, 1);
+    assert!(report.format_changes >= 2);
+    assert_invariants(&old, &new, &diff);
+
+    let acc = settled_doc_xml(&diff, true);
+    assert!(acc.contains("2000") && acc.contains("0000FF"));
+    assert!(!acc.contains("1000") && !acc.contains("FF0000"));
+
+    let rej = settled_doc_xml(&diff, false);
+    assert!(rej.contains("1000") && rej.contains("FF0000"));
+    assert!(!rej.contains("2000") && !rej.contains("0000FF"));
+}
+
+#[test]
+fn inline_sdt_insertion_reject_removes_control() {
+    let old = doc_with_body("<w:p><w:r><w:t>same</w:t></w:r></w:p>");
+    let new = doc_with_body(
+        r#"<w:p><w:r><w:t>same</w:t></w:r><w:sdt><w:sdtPr><w:tag w:val="inserted"/></w:sdtPr><w:sdtContent><w:r><w:t>new</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
+    );
+    let (diff, _) = compare(&old, &new, &fixed_opts("Editor")).unwrap();
+    assert_invariants(&old, &new, &diff);
+    let rej = settled_doc_xml(&diff, false);
+    assert!(
+        !rej.contains("<w:sdt"),
+        "rejected insertion left sdt: {rej}"
+    );
+    let acc = settled_doc_xml(&diff, true);
+    assert!(acc.contains("<w:sdt") && acc.contains("new"));
+}
+
+#[test]
+fn invalid_tracking_date_is_rejected() {
+    let d = doc_with_body("<w:p><w:r><w:t>hello</w:t></w:r></w:p>");
+    for bad in [
+        "",
+        "not-a-date",
+        "bad & <date> \"quoted\"",
+        "2026-13-01T00:00:00Z",
+        "2026-02-29T00:00:00Z",
+        "2026-06-30 10:00:00Z",
+    ] {
+        let opts = CompareOptions {
+            track: Track {
+                author: "Editor".into(),
+                date: bad.into(),
+            },
+        };
+        assert!(
+            compare(&d, &d, &opts).is_err(),
+            "expected invalid date {bad:?} to be rejected"
+        );
+    }
+    // Valid leap-year and offset forms succeed.
+    for good in [
+        "2024-02-29T23:59:59Z",
+        "2026-06-30T10:00:00+02:00",
+        "2026-06-30T10:00:00.123Z",
+        "2026-06-30T10:00:00",
+    ] {
+        let opts = CompareOptions {
+            track: Track {
+                author: "Editor".into(),
+                date: good.into(),
+            },
+        };
+        assert!(
+            compare(&d, &d, &opts).is_ok(),
+            "expected valid date {good:?} to be accepted"
+        );
     }
 }
