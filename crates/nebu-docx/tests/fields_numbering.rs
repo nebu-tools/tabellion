@@ -804,3 +804,436 @@ fn per_section_noteref_and_toc_preserves_cached_page_numbers() {
     assert_eq!(doc.update_fields().unwrap(), 0);
     assert_eq!(doc.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn toc_shared_run_separate_and_end_rebuilds_without_panic() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>First Heading</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Second Heading</w:t></w:r></w:p>
+      <w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>TOC \o "1-3"</w:instrText><w:fldChar w:fldCharType="separate"/><w:t>STALE</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    let input_bytes = doc.to_bytes().unwrap();
+    valid(&input_bytes);
+
+    let mut doc = Document::from_bytes(input_bytes).unwrap();
+    let changed = doc.update_fields().unwrap();
+    assert_eq!(changed, 1);
+    let pass1 = doc.to_bytes().unwrap();
+    valid(&pass1);
+
+    let mut doc2 = Document::from_bytes(pass1.clone()).unwrap();
+    let text = doc2
+        .views()
+        .unwrap()
+        .text(&nebu_docx::TextOptions::default());
+    assert!(text.contains("First Heading"));
+    assert!(text.contains("Second Heading"));
+    assert!(!text.contains("STALE"));
+    assert_eq!(doc2.update_fields().unwrap(), 0);
+    assert_eq!(doc2.to_bytes().unwrap(), pass1);
+}
+
+#[test]
+fn session_update_fields_keeps_bookmark_ids_unique() {
+    use nebu_docx::content::{Block, Inline};
+    use nebu_docx::{Place, WriteOptions};
+
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Initial Heading</w:t></w:r></w:p>
+      <w:p>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>STALE</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      </w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+
+    let mut session = doc.into_session();
+    let opts = WriteOptions::default();
+    let first = Block::Heading {
+        level: 1,
+        content: vec![Inline::text("First Inserted")],
+        label: Some("first".into()),
+    };
+    session.insert(Place::End, &[first], &opts).unwrap();
+    assert!(session.update_fields().unwrap() >= 1);
+
+    let second = Block::Heading {
+        level: 1,
+        content: vec![Inline::text("Second Inserted")],
+        label: Some("second".into()),
+    };
+    session.insert(Place::End, &[second], &opts).unwrap();
+    let bytes = session.to_bytes().unwrap();
+    valid(&bytes);
+
+    let mut check = Document::from_bytes(bytes).unwrap();
+    let main = check.main_part().to_string();
+    let t = check.xml(&main).unwrap();
+    let mut start_ids = std::collections::HashSet::new();
+    let mut end_ids = std::collections::HashSet::new();
+    for n in t.descendants(t.root_element()).unwrap() {
+        if t.is(n, Some(W), "bookmarkStart").unwrap_or(false) {
+            let id = t.attribute(n, Some(W), "id").unwrap().unwrap().into_owned();
+            assert!(
+                start_ids.insert(id.clone()),
+                "duplicate bookmarkStart w:id={id}"
+            );
+        } else if t.is(n, Some(W), "bookmarkEnd").unwrap_or(false) {
+            let id = t.attribute(n, Some(W), "id").unwrap().unwrap().into_owned();
+            assert!(
+                end_ids.insert(id.clone()),
+                "duplicate bookmarkEnd w:id={id}"
+            );
+        }
+    }
+    assert_eq!(start_ids, end_ids);
+    assert!(start_ids.len() >= 3);
+}
+
+#[test]
+fn simple_field_preserves_nested_page_and_collects_nested_seq() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p>
+        <w:fldSimple w:instr="SEQ Table"><w:r><w:t>99</w:t></w:r><w:fldSimple w:instr="PAGE"><w:r><w:t>7</w:t></w:r></w:fldSimple></w:fldSimple>
+      </w:p>
+      <w:p>
+        <w:fldSimple w:instr="IF 1 = 1"><w:fldSimple w:instr="SEQ Item"><w:r><w:t>99</w:t></w:r></w:fldSimple></w:fldSimple>
+        <w:r><w:t>/</w:t></w:r>
+        <w:fldSimple w:instr="SEQ Item"><w:r><w:t>99</w:t></w:r></w:fldSimple>
+      </w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    let input_bytes = doc.to_bytes().unwrap();
+    valid(&input_bytes);
+
+    let mut doc = Document::from_bytes(input_bytes).unwrap();
+    let changed = doc.update_fields().unwrap();
+    assert_eq!(changed, 3);
+    let out_bytes = doc.to_bytes().unwrap();
+    valid(&out_bytes);
+
+    let mut doc2 = Document::from_bytes(out_bytes.clone()).unwrap();
+    let text = doc2
+        .views()
+        .unwrap()
+        .text(&nebu_docx::TextOptions::default());
+    assert!(
+        text.contains("17"),
+        "expected SEQ 1 + nested PAGE 7, got {text:?}"
+    );
+    assert!(
+        text.contains("1/2"),
+        "expected nested SEQ 1 / 2, got {text:?}"
+    );
+    assert_eq!(doc2.update_fields().unwrap(), 0);
+    assert_eq!(doc2.to_bytes().unwrap(), out_bytes);
+}
+
+#[test]
+fn multiple_tocs_do_not_leave_dangling_bookmarks() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Overview</w:t></w:r></w:p>
+      <w:p>
+        <w:pPr><w:pStyle w:val="TOC1"/></w:pPr>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> TOC \o "1-1" \n </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>Overview</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      </w:p>
+      <w:p>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>STALE</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      </w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    assert_eq!(doc.update_fields().unwrap(), 1);
+    let pass1 = doc.to_bytes().unwrap();
+    valid(&pass1);
+
+    let mut check = Document::from_bytes(pass1.clone()).unwrap();
+    let main = check.main_part().to_string();
+    let t = check.xml(&main).unwrap();
+    let mut bookmarks = std::collections::HashSet::new();
+    let mut anchors = Vec::new();
+    for n in t.descendants(t.root_element()).unwrap() {
+        if t.is(n, Some(W), "bookmarkStart").unwrap_or(false)
+            && let Some(nm) = t.attribute(n, Some(W), "name").unwrap()
+        {
+            bookmarks.insert(nm.into_owned());
+        }
+        if t.is(n, Some(W), "hyperlink").unwrap_or(false)
+            && let Some(a) = t.attribute(n, Some(W), "anchor").unwrap()
+        {
+            anchors.push(a.into_owned());
+        }
+    }
+    assert!(!anchors.is_empty());
+    for a in &anchors {
+        assert!(
+            bookmarks.contains(a),
+            "hyperlink anchor {a} has no matching bookmarkStart"
+        );
+    }
+
+    assert_eq!(check.update_fields().unwrap(), 0);
+    assert_eq!(check.to_bytes().unwrap(), pass1);
+}
+
+#[test]
+fn second_update_fields_is_byte_identical_with_ref_to_toc() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Chapter One</w:t></w:r></w:p>
+      <w:p>
+        <w:bookmarkStart w:id="1" w:name="toc_result"/>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>STALE</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        <w:bookmarkEnd w:id="1"/>
+      </w:p>
+      <w:p>
+        <w:fldSimple w:instr=" REF toc_result "><w:r><w:t>STALE</w:t></w:r></w:fldSimple>
+      </w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    assert!(doc.update_fields().unwrap() >= 2);
+    let pass1 = doc.to_bytes().unwrap();
+    valid(&pass1);
+
+    let mut doc2 = Document::from_bytes(pass1.clone()).unwrap();
+    let ref_val = doc2
+        .views()
+        .unwrap()
+        .fields()
+        .iter()
+        .find(|f| f.kind == "REF")
+        .unwrap()
+        .result
+        .clone();
+    assert!(ref_val.contains("Chapter One"), "REF got {ref_val:?}");
+    assert_eq!(doc2.update_fields().unwrap(), 0);
+    assert_eq!(doc2.to_bytes().unwrap(), pass1);
+}
+
+#[test]
+fn legal_numbering_converts_current_level_to_decimal() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let numbering_inner = r#"
+      <w:abstractNum w:abstractNumId="1">
+        <w:lvl w:ilvl="0">
+          <w:start w:val="1"/>
+          <w:numFmt w:val="upperRoman"/>
+          <w:isLgl/>
+          <w:lvlText w:val="%1."/>
+          <w:lvlJc w:val="left"/>
+        </w:lvl>
+        <w:lvl w:ilvl="1">
+          <w:start w:val="1"/>
+          <w:numFmt w:val="lowerLetter"/>
+          <w:isLgl/>
+          <w:lvlText w:val="%1.%2."/>
+          <w:lvlJc w:val="left"/>
+        </w:lvl>
+      </w:abstractNum>
+      <w:num w:numId="1">
+        <w:abstractNumId w:val="1"/>
+      </w:num>
+    "#;
+    set_xml_part(
+        &mut doc,
+        "word/numbering.xml",
+        NUMBERING_CT,
+        NUMBERING_TYPE,
+        numbering_inner,
+        "numbering",
+    );
+    let body_xml = r#"
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>B</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>C</w:t></w:r></w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    let bytes = doc.to_bytes().unwrap();
+    valid(&bytes);
+
+    let mut doc = Document::from_bytes(bytes).unwrap();
+    let nums: Vec<String> = doc
+        .views()
+        .unwrap()
+        .blocks()
+        .iter()
+        .filter_map(|b| b.list.clone())
+        .collect();
+    assert_eq!(nums, vec!["1.", "1.1.", "2."]);
+}
+
+#[test]
+fn deleted_table_row_does_not_advance_seq() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:tbl>
+        <w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>
+        <w:tr>
+          <w:trPr><w:del w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"/></w:trPr>
+          <w:tc><w:p><w:fldSimple w:instr="SEQ Table"><w:r><w:t>99</w:t></w:r></w:fldSimple></w:p></w:tc>
+        </w:tr>
+        <w:tr>
+          <w:tc><w:p><w:fldSimple w:instr="SEQ Table"><w:r><w:t>99</w:t></w:r></w:fldSimple></w:p></w:tc>
+        </w:tr>
+      </w:tbl>
+      <w:p><w:fldSimple w:instr="SEQ Table"><w:r><w:t>99</w:t></w:r></w:fldSimple></w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    let changed = doc.update_fields().unwrap();
+    assert_eq!(changed, 2);
+    let bytes = doc.to_bytes().unwrap();
+    valid(&bytes);
+
+    let mut doc2 = Document::from_bytes(bytes).unwrap();
+    let results: Vec<String> = doc2
+        .views()
+        .unwrap()
+        .fields()
+        .iter()
+        .filter(|f| f.kind == "SEQ")
+        .map(|f| f.result.clone())
+        .collect();
+    assert_eq!(results, vec!["", "1", "2"]);
+    let text = doc2
+        .views()
+        .unwrap()
+        .text(&nebu_docx::TextOptions::default());
+    assert!(!text.contains("99"));
+    assert!(!text.contains('3'));
+}
+
+#[test]
+fn noteref_ignores_separator_and_missing_note_ids() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let footnotes_inner = r#"
+      <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+      <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
+      <w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Real note</w:t></w:r></w:p></w:footnote>
+    "#;
+    set_xml_part(
+        &mut doc,
+        "word/footnotes.xml",
+        FOOTNOTES_CT,
+        FOOTNOTES_TYPE,
+        footnotes_inner,
+        "footnotes",
+    );
+    let body_xml = r#"
+      <w:p>
+        <w:bookmarkStart w:id="1" w:name="bm_sep"/><w:r><w:footnoteReference w:id="-1"/></w:r><w:bookmarkEnd w:id="1"/>
+        <w:bookmarkStart w:id="2" w:name="bm_cont"/><w:r><w:footnoteReference w:id="0"/></w:r><w:bookmarkEnd w:id="2"/>
+        <w:bookmarkStart w:id="3" w:name="bm_miss"/><w:r><w:footnoteReference w:id="999"/></w:r><w:bookmarkEnd w:id="3"/>
+        <w:bookmarkStart w:id="4" w:name="bm_real"/><w:r><w:footnoteReference w:id="1"/></w:r><w:bookmarkEnd w:id="4"/>
+      </w:p>
+      <w:p>
+        <w:fldSimple w:instr=" NOTEREF bm_sep "><w:r><w:t>KEEP</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr=" NOTEREF bm_cont "><w:r><w:t>KEEP</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr=" NOTEREF bm_miss "><w:r><w:t>KEEP</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr=" NOTEREF bm_real "><w:r><w:t>STALE</w:t></w:r></w:fldSimple>
+      </w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    assert_eq!(doc.update_fields().unwrap(), 1);
+    let bytes = doc.to_bytes().unwrap();
+    valid(&bytes);
+
+    let mut doc2 = Document::from_bytes(bytes).unwrap();
+    let results: Vec<String> = doc2
+        .views()
+        .unwrap()
+        .fields()
+        .iter()
+        .filter(|f| f.kind == "NOTEREF")
+        .map(|f| f.result.clone())
+        .collect();
+    assert_eq!(results, vec!["KEEP", "KEEP", "KEEP", "1"]);
+}
+
+#[test]
+fn ref_preserves_paragraph_boundaries() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p><w:bookmarkStart w:id="1" w:name="multi"/><w:r><w:t>First</w:t></w:r></w:p>
+      <w:p><w:r><w:t>Second</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>
+      <w:p><w:fldSimple w:instr=" REF multi "><w:r><w:t>STALE</w:t></w:r></w:fldSimple></w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    assert_eq!(doc.update_fields().unwrap(), 1);
+    let pass1 = doc.to_bytes().unwrap();
+    valid(&pass1);
+
+    let mut doc2 = Document::from_bytes(pass1.clone()).unwrap();
+    let res = doc2
+        .views()
+        .unwrap()
+        .fields()
+        .iter()
+        .find(|f| f.kind == "REF")
+        .unwrap()
+        .result
+        .clone();
+    assert_eq!(res, "First\nSecond");
+    assert_eq!(doc2.update_fields().unwrap(), 0);
+    assert_eq!(doc2.to_bytes().unwrap(), pass1);
+}
+
+#[test]
+fn huge_seq_and_format_switches_work_cleanly() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p>
+        <w:fldSimple w:instr="SEQ A \r 18446744073709551615 \* ORDINAL"><w:r><w:t>X</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr="SEQ A \c \* CARDTEXT"><w:r><w:t>X</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr="SEQ A \c \* ORDTEXT"><w:r><w:t>X</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr="SEQ E \h \* ROMAN"><w:r><w:t>STALE</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr="SEQ E \h"><w:r><w:t>HIDDEN</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr="SEQ F \* ROMAN \* lower"><w:r><w:t>STALE</w:t></w:r></w:fldSimple>
+        <w:fldSimple w:instr="SEQ G \* CARDTEXT \* FirstCap"><w:r><w:t>STALE</w:t></w:r></w:fldSimple>
+      </w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    assert_eq!(doc.update_fields().unwrap(), 6);
+    let bytes = doc.to_bytes().unwrap();
+    valid(&bytes);
+
+    let mut doc2 = Document::from_bytes(bytes).unwrap();
+    let results: Vec<String> = doc2
+        .views()
+        .unwrap()
+        .fields()
+        .iter()
+        .filter(|f| f.kind == "SEQ")
+        .map(|f| f.result.clone())
+        .collect();
+    assert_eq!(
+        results,
+        vec![
+            "18446744073709551615",
+            "18446744073709551615",
+            "18446744073709551615",
+            "I",
+            "HIDDEN",
+            "i",
+            "One",
+        ]
+    );
+}

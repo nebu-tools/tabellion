@@ -161,8 +161,12 @@ struct TocField {
     end_p: NodeId,
     /// The `<w:r>` holding `fldCharType="separate"`, if present.
     sep_run: Option<NodeId>,
+    /// The `<w:fldChar w:fldCharType="separate"/>` node, if present.
+    sep_mark: Option<NodeId>,
     /// The `<w:r>` holding `fldCharType="end"`.
     end_run: NodeId,
+    /// The `<w:fldChar w:fldCharType="end"/>` node.
+    end_mark: NodeId,
     /// All `<w:p>` elements spanned by the TOC field (inclusive).
     paragraphs: Vec<NodeId>,
 }
@@ -244,11 +248,13 @@ pub(crate) fn update_tocs(
         }
     };
 
-    // Track bookmarks already assigned to a target paragraph across multiple TOCs.
-    let mut assigned_anchors: HashMap<NodeId, String> = HashMap::new();
+    // Track bookmarks that actually exist in the document for each target
+    // paragraph across multiple TOCs. Provisional names for a TOC that turns
+    // out to be a no-op are not promoted here.
+    let mut inserted_anchors: HashMap<NodeId, String> = HashMap::new();
     for c in &candidates {
         if let Some(bm) = &c.existing_toc_bookmark {
-            assigned_anchors.insert(c.node, bm.clone());
+            inserted_anchors.insert(c.node, bm.clone());
         }
     }
 
@@ -262,6 +268,7 @@ pub(crate) fn update_tocs(
         let tab_pos = existing_tab_pos.unwrap_or(default_tab_twips);
 
         // Compute new entries for this TOC.
+        let mut provisional_anchors: HashMap<NodeId, String> = HashMap::new();
         let mut new_entries: Vec<NewEntry> = vec![];
         for c in &candidates {
             let Some(level) = match_candidate(&toc.spec, c, styles) else {
@@ -270,11 +277,13 @@ pub(crate) fn update_tocs(
             if c.text.trim().is_empty() {
                 continue;
             }
-            let (anchor, needs_bookmark) = if let Some(a) = assigned_anchors.get(&c.node) {
+            let (anchor, needs_bookmark) = if let Some(a) = inserted_anchors.get(&c.node) {
+                (a.clone(), false)
+            } else if let Some(a) = provisional_anchors.get(&c.node) {
                 (a.clone(), false)
             } else {
                 let a = alloc_toc_name(&mut existing_bm_names);
-                assigned_anchors.insert(c.node, a.clone());
+                provisional_anchors.insert(c.node, a.clone());
                 (a, true)
             };
             let display = match &c.list_prefix {
@@ -316,11 +325,13 @@ pub(crate) fn update_tocs(
         // Apply edits to the main tree.
         let t = doc.xml(main)?;
 
-        // 1. Insert any needed `_Toc...` bookmarks on target paragraphs.
+        // 1. Insert any needed `_Toc...` bookmarks on target paragraphs, and
+        //    record them as inserted so later TOCs reuse them safely.
         for e in &new_entries {
-            if e.needs_bookmark {
+            if e.needs_bookmark && (toc.spec.hyperlinks || toc.spec.show_page(e.level)) {
                 insert_toc_bookmark(t, e.target_para, next_bm_id, &e.anchor)?;
                 next_bm_id = next_bm_id.saturating_add(1);
+                inserted_anchors.insert(e.target_para, e.anchor.clone());
             }
         }
 
@@ -424,11 +435,17 @@ fn find_tocs(t: &Tree, body: NodeId) -> Result<Vec<TocField>, Error> {
             .elements(container)?
             .filter(|&n| t.is(n, Some(W), "p").unwrap_or(false))
             .collect();
+        struct ActiveToc {
+            code: String,
+            start_p: NodeId,
+            sep: Option<(NodeId, NodeId)>,
+            paragraphs: Vec<NodeId>,
+        }
         let mut depth: usize = 0;
-        let mut active: Option<(String, NodeId, Option<NodeId>, Vec<NodeId>)> = None;
+        let mut active: Option<ActiveToc> = None;
         for &p in &paras {
-            if let Some((_, _, _, ref mut list)) = active {
-                list.push(p);
+            if let Some(ref mut a) = active {
+                a.paragraphs.push(p);
             }
             let mut stack: Vec<NodeId> = t.elements(p)?.collect();
             stack.reverse();
@@ -444,34 +461,41 @@ fn find_tocs(t: &Tree, body: NodeId) -> Result<Vec<TocField>, Error> {
                             match t.attribute(n, Some(W), "fldCharType")?.as_deref() {
                                 Some("begin") => {
                                     if depth == 0 && active.is_none() {
-                                        active = Some((String::new(), p, None, vec![p]));
+                                        active = Some(ActiveToc {
+                                            code: String::new(),
+                                            start_p: p,
+                                            sep: None,
+                                            paragraphs: vec![p],
+                                        });
                                     }
                                     depth += 1;
                                 }
                                 Some("separate") => {
                                     if depth == 1
-                                        && let Some((_, _, ref mut sep, _)) = active
-                                        && sep.is_none()
+                                        && let Some(ref mut a) = active
+                                        && a.sep.is_none()
+                                        && let Some(sep_run) = t.parent(n)?
                                     {
-                                        *sep = t.parent(n)?;
+                                        a.sep = Some((sep_run, n));
                                     }
                                 }
                                 Some("end") => {
                                     if depth == 1
-                                        && let Some((code, start_p, sep_run, paragraphs)) =
-                                            active.take()
-                                        && let Some(spec) = TocSpec::parse(&code)
+                                        && let Some(a) = active.take()
+                                        && let Some(spec) = TocSpec::parse(&a.code)
                                         && let Some(end_run) = t.parent(n)?
                                     {
                                         out.push(TocField {
-                                            code,
+                                            code: a.code,
                                             spec,
                                             container,
-                                            start_p,
+                                            start_p: a.start_p,
                                             end_p: p,
-                                            sep_run,
+                                            sep_run: a.sep.map(|(r, _)| r),
+                                            sep_mark: a.sep.map(|(_, m)| m),
                                             end_run,
-                                            paragraphs,
+                                            end_mark: n,
+                                            paragraphs: a.paragraphs,
                                         });
                                     }
                                     depth = depth.saturating_sub(1);
@@ -482,10 +506,10 @@ fn find_tocs(t: &Tree, body: NodeId) -> Result<Vec<TocField>, Error> {
                         }
                         "instrText" => {
                             if depth == 1
-                                && let Some((ref mut code, _, sep, _)) = active
-                                && sep.is_none()
+                                && let Some(ref mut a) = active
+                                && a.sep.is_none()
                             {
-                                code.push_str(&t.text_content(n)?);
+                                a.code.push_str(&t.text_content(n)?);
                             }
                             continue;
                         }
@@ -769,9 +793,10 @@ fn read_existing_toc(
             }
         }
 
-        // Walk runs of this paragraph after `sep_run` (for `start_p`) and
-        // before `end_run` (for `end_p`).
-        let mut past_sep = p != toc.start_p || toc.sep_run.is_none();
+        // Walk runs of this paragraph after `sep_mark` (for `start_p`) and
+        // before `end_mark` (for `end_p`), handling markers that share a run.
+        let mut past_sep = p != toc.start_p || toc.sep_mark.is_none();
+        let mut hit_end = false;
         let mut entry_text = String::new();
         let mut anchor: Option<String> = None;
         let mut page: Option<String> = None;
@@ -782,17 +807,11 @@ fn read_existing_toc(
 
         let children: Vec<NodeId> = t.elements(p)?.collect();
         for child in children {
-            if Some(child) == toc.sep_run {
-                past_sep = true;
-                continue;
-            }
-            if child == toc.end_run && p == toc.end_p {
+            if hit_end {
                 break;
             }
-            if !past_sep {
-                continue;
-            }
             if t.is(child, Some(W), "hyperlink")?
+                && past_sep
                 && anchor.is_none()
                 && let Some(a) = t.attribute(child, Some(W), "anchor")?
             {
@@ -801,6 +820,14 @@ fn read_existing_toc(
             // Walk inside `child` (run or hyperlink).
             let mut stack = vec![child];
             while let Some(n) = stack.pop() {
+                if Some(n) == toc.sep_mark {
+                    past_sep = true;
+                    continue;
+                }
+                if n == toc.end_mark && p == toc.end_p {
+                    hit_end = true;
+                    break;
+                }
                 let Some(name) = t.name(n)? else { continue };
                 if name.namespace != Some(W) {
                     continue;
@@ -808,6 +835,9 @@ fn read_existing_toc(
                 match name.local {
                     "pPr" | "rPr" | "del" | "moveFrom" => continue,
                     "fldChar" => {
+                        if !past_sep {
+                            continue;
+                        }
                         match t.attribute(n, Some(W), "fldCharType")?.as_deref() {
                             Some("begin") => {
                                 in_pageref = true;
@@ -840,12 +870,15 @@ fn read_existing_toc(
                         continue;
                     }
                     "instrText" => {
-                        if in_pageref && !pageref_in_result {
+                        if past_sep && in_pageref && !pageref_in_result {
                             pageref_code.push_str(&t.text_content(n)?);
                         }
                         continue;
                     }
                     "t" => {
+                        if !past_sep {
+                            continue;
+                        }
                         let s = t.text_content(n)?;
                         if in_pageref {
                             if pageref_in_result {
@@ -857,13 +890,13 @@ fn read_existing_toc(
                         continue;
                     }
                     "tab" => {
-                        if !in_pageref {
+                        if past_sep && !in_pageref {
                             entry_text.push('\t');
                         }
                         continue;
                     }
                     "noBreakHyphen" => {
-                        if !in_pageref {
+                        if past_sep && !in_pageref {
                             entry_text.push('\u{2011}');
                         }
                         continue;
@@ -956,15 +989,53 @@ fn entry_ppr_xml(style_id: &str, tab_pos: i64) -> String {
     )
 }
 
+/// Splits a run right after `mark` so any following children move into a new
+/// sibling run, returning the run that still holds `mark`.
+fn split_after_sep(t: &mut Tree, mark: NodeId) -> Result<Option<NodeId>, Error> {
+    let Some(run) = t.parent(mark)? else {
+        return Ok(None);
+    };
+    let kids: Vec<NodeId> = t.elements(run)?.collect();
+    let Some(at) = kids.iter().position(|&k| k == mark) else {
+        return Ok(Some(run));
+    };
+    if at + 1 >= kids.len() {
+        return Ok(Some(run));
+    }
+    let tail = t.parse_fragment("<w:r/>", &[("w", W)])?[0];
+    if let Some(rpr) = t.child(run, Some(W), "rPr")? {
+        let copy = super::fields::copy_element(t, rpr)?;
+        t.append(tail, copy)?;
+    }
+    for &k in &kids[at + 1..] {
+        t.detach(k)?;
+    }
+    for &k in &kids[at + 1..] {
+        t.append(tail, k)?;
+    }
+    t.insert_after(run, tail)?;
+    Ok(Some(run))
+}
+
 fn rebuild_toc_field(
     t: &mut Tree,
     toc: &TocField,
     entries: &[NewEntry],
     tab_pos: i64,
 ) -> Result<(), Error> {
-    let _ = (&toc.code, toc.container);
+    let _ = (&toc.code, toc.container, toc.sep_run);
+
+    // Split runs when `separate` or `end` shares a `<w:r>` with other field
+    // content (including each other). Split after `separate` first so `end`
+    // moves into a following run, then split before `end`.
+    let existing_sep_run = match toc.sep_mark {
+        Some(mark) => split_after_sep(t, mark)?,
+        None => None,
+    };
+    let end_run = super::fields::split_at_end(t, toc.end_mark)?.unwrap_or(toc.end_run);
+
     // Ensure a separator run exists in `start_p`.
-    let sep_run = match toc.sep_run {
+    let sep_run = match existing_sep_run {
         Some(r) => r,
         None => {
             let sep = t.parse_fragment(
@@ -972,7 +1043,7 @@ fn rebuild_toc_field(
                 &[("w", W)],
             )?[0];
             if toc.start_p == toc.end_p {
-                t.insert_before(toc.end_run, sep)?;
+                t.insert_before(end_run, sep)?;
             } else {
                 t.append(toc.start_p, sep)?;
             }
@@ -991,12 +1062,14 @@ fn rebuild_toc_field(
     if toc.start_p == toc.end_p {
         let end_pos = start_kids
             .iter()
-            .position(|&k| k == toc.end_run)
+            .position(|&k| k == end_run)
             .unwrap_or(start_kids.len());
-        for &k in &start_kids[sep_pos + 1..end_pos] {
-            t.detach(k)?;
+        if sep_pos < end_pos {
+            for &k in &start_kids[sep_pos + 1..end_pos] {
+                t.detach(k)?;
+            }
         }
-        if entries.len() > 1 {
+        if entries.len() > 1 && end_pos < start_kids.len() {
             // Move `end_run` and any trailing nodes into a closing paragraph.
             for &k in &start_kids[end_pos..] {
                 t.detach(k)?;
@@ -1004,8 +1077,10 @@ fn rebuild_toc_field(
             }
         }
     } else {
-        for &k in &start_kids[sep_pos + 1..] {
-            t.detach(k)?;
+        if sep_pos < start_kids.len() {
+            for &k in &start_kids[sep_pos + 1..] {
+                t.detach(k)?;
+            }
         }
         // Detach all middle paragraphs between `start_p` and `end_p`.
         for &mid in &toc.paragraphs[1..toc.paragraphs.len() - 1] {
@@ -1016,7 +1091,7 @@ fn rebuild_toc_field(
         let end_kids: Vec<NodeId> = t.elements(toc.end_p)?.collect();
         let end_pos = end_kids
             .iter()
-            .position(|&k| k == toc.end_run)
+            .position(|&k| k == end_run)
             .unwrap_or(end_kids.len());
         for &k in &end_kids[..end_pos] {
             if !t.is(k, Some(W), "pPr")? {

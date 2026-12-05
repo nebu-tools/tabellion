@@ -494,7 +494,7 @@ impl StoryCounters {
         let (text, used_levels) = if is_bullet {
             (lvl_def.text.clone(), 0u16)
         } else {
-            format_lvl_text(&lvl_def.text, eff, &values, level, lvl_def.legal)
+            format_lvl_text(&lvl_def.text, eff, &values, lvl_def.legal)
         };
 
         let mut level_texts: [String; 9] = std::array::from_fn(|_| String::new());
@@ -503,7 +503,7 @@ impl StoryCounters {
                 if ld.format == "bullet" || ld.format == "none" {
                     continue;
                 }
-                let (s, _) = format_lvl_text(&ld.text, eff, &values, k, ld.legal);
+                let (s, _) = format_lvl_text(&ld.text, eff, &values, ld.legal);
                 *slot = s;
             }
         }
@@ -525,7 +525,6 @@ fn format_lvl_text(
     template: &str,
     eff: &EffectiveNum,
     values: &[Option<i64>; 9],
-    current_level: usize,
     legal: bool,
 ) -> (String, u16) {
     let mut out = String::with_capacity(template.len() + 8);
@@ -540,7 +539,7 @@ fn format_lvl_text(
             let raw_fmt = eff.levels[tl]
                 .as_ref()
                 .map_or("decimal", |l| l.format.as_str());
-            let fmt = if legal && tl != current_level && raw_fmt != "none" && raw_fmt != "bullet" {
+            let fmt = if legal && raw_fmt != "none" && raw_fmt != "bullet" {
                 "decimal"
             } else {
                 raw_fmt
