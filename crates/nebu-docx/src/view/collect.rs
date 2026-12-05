@@ -65,6 +65,15 @@ pub(crate) struct ParagraphSpans {
     pub cell: Option<CellRef>,
     pub content: Content,
     pub span: Span,
+    /// True if the paragraph mark is deleted/moved-away or the paragraph
+    /// sits inside a deleted/moved-away row or cell.
+    pub mark_deleted: bool,
+    /// True if the paragraph mark is inserted/moved-to or the paragraph
+    /// sits inside an inserted/moved-to row or cell.
+    pub mark_inserted: bool,
+    /// Index of the story walk this paragraph belongs to (each story has
+    /// independent list counters).
+    pub story_id: usize,
 }
 
 /// A table with the spans of its cells' text.
@@ -103,6 +112,16 @@ pub(crate) struct NoteRef {
     pub mark: Option<String>,
 }
 
+struct OpenPara {
+    node: NodeId,
+    content: Content,
+    start: usize,
+    depth: u16,
+    cell: Option<CellRef>,
+    mark_deleted: bool,
+    mark_inserted: bool,
+}
+
 /// Everything the walk gives the views.
 pub(crate) struct Collector<'r> {
     pub at: Place<'r>,
@@ -122,8 +141,9 @@ pub(crate) struct Collector<'r> {
     /// Every paragraph of every story, in the order of the walk.
     pub paragraphs: Vec<ParagraphSpans>,
     /// Paragraphs begun and not ended, innermost last, with where they
-    /// begin and the cell that holds them.
-    open_paras: Vec<(NodeId, Content, usize, u16, Option<CellRef>)>,
+    /// begin, the cell that holds them, and their mark revision flags.
+    open_paras: Vec<OpenPara>,
+    story_id: usize,
     last_run: Option<NodeId>,
     run_format: Format,
     bookmark_names: HashMap<String, String>,
@@ -215,6 +235,7 @@ impl<'r> Collector<'r> {
             block_start: None,
             paragraphs: vec![],
             open_paras: vec![],
+            story_id: 0,
             last_run: None,
             run_format: Format::default(),
             bookmark_names: HashMap::new(),
@@ -264,6 +285,7 @@ impl<'r> Collector<'r> {
             rels,
         };
         self.last_para_id = None;
+        self.story_id += 1;
     }
 
     /// Ends the bookmarks, comment ranges and content controls still open
@@ -412,20 +434,39 @@ impl Collector<'_> {
                         column: t.table.cells[i].column,
                     })
                 });
-                self.open_paras
-                    .push((p, Content::default(), st.at(), st.depth(), cell));
+                let marks = walk::paragraph_mark_changes(tree, p)?;
+                let mark_deleted = !st.shown(Revisions::Accepted)
+                    || marks
+                        .iter()
+                        .any(|(k, _)| matches!(k, RevisionKind::Deletion | RevisionKind::MoveFrom));
+                let mark_inserted = !st.shown(Revisions::Rejected)
+                    || marks
+                        .iter()
+                        .any(|(k, _)| matches!(k, RevisionKind::Insertion | RevisionKind::MoveTo));
+                self.open_paras.push(OpenPara {
+                    node: p,
+                    content: Content::default(),
+                    start: st.at(),
+                    depth: st.depth(),
+                    cell,
+                    mark_deleted,
+                    mark_inserted,
+                });
                 return Ok(());
             }
             Event::End(Kind::Paragraph, p) => {
-                if let Some((n, content, start, depth, cell)) = self.open_paras.pop()
-                    && n == p
+                if let Some(op) = self.open_paras.pop()
+                    && op.node == p
                 {
                     self.paragraphs.push(ParagraphSpans {
-                        node: n,
+                        node: op.node,
                         location: self.at.location(),
-                        cell,
-                        content,
-                        span: span(start, st.at(), depth, 0),
+                        cell: op.cell,
+                        content: op.content,
+                        span: span(op.start, st.at(), op.depth, 0),
+                        mark_deleted: op.mark_deleted,
+                        mark_inserted: op.mark_inserted,
+                        story_id: self.story_id,
                     });
                 }
                 return Ok(());
@@ -436,9 +477,10 @@ impl Collector<'_> {
             }
             _ => {}
         }
-        let Some((_, content, ..)) = self.open_paras.last_mut() else {
+        let Some(open_p) = self.open_paras.last_mut() else {
             return Ok(());
         };
+        let content = &mut open_p.content;
         let items = &mut content.items;
         let rels = self.at.rels;
         let item = match ev {

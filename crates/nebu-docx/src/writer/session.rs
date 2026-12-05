@@ -929,6 +929,17 @@ impl EditSession {
         state.flush_fields(&mut self.doc)
     }
 
+    /// Flushes any pending edits and recomputes every non-layout field result
+    /// across the document (`SEQ`, `REF`, `NOTEREF`, `STYLEREF`, and `TOC`).
+    pub fn update_fields(&mut self) -> Result<usize, Error> {
+        self.flush_fields()?;
+        let changed = self.doc.update_fields()?;
+        if changed > 0 && self.state.take().is_some() {
+            self.doc.writes += 1;
+        }
+        Ok(changed)
+    }
+
     /// True if pending insertions have not yet updated field results.
     pub fn has_pending_fields(&self) -> bool {
         self.state.as_ref().is_some_and(|s| s.fields_dirty)

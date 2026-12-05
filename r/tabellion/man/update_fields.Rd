@@ -11,9 +11,12 @@ update_fields(doc)
 }
 \description{
 Computes without Word the results Word shows after updating fields:
-caption numbers (\code{SEQ}) and cross-references to bookmarks (\code{REF}).
-Page numbers and dates keep their results until Word updates them. The
-functions that add content already update the fields they affect.
+caption numbers (\code{SEQ}), cross-references (\code{REF}, including paragraph
+numbers \code{\\n}, \code{\\r}, \code{\\w}), note references (\code{NOTEREF}),
+style references (\code{STYLEREF} in body, headers and footers), and tables of
+contents and figures (\code{TOC}). Page numbers and dates keep their results
+until Word updates them. The functions that add content already update the
+fields they affect.
 }
 \examples{
 doc <- open_docx(system.file("examples", "report-template.docx", package = "tabellion"))

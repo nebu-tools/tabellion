@@ -1469,25 +1469,33 @@ fn update_fields_fixes_a_stale_ref_result() {
 }
 
 #[test]
-fn update_fields_leaves_switched_refs_alone() {
-    // Switches change what a REF result means; only a bare cross-reference
-    // is rewritten.
+fn update_fields_updates_h_and_mergeformat_refs_but_leaves_position_refs_alone() {
+    // `\h` and `\* MERGEFORMAT` do not change a REF's text and are updated;
+    // position-dependent switches like `\p` keep their cached results.
     let c = content(json!([
         {"type": "raw", "xml": "<w:p><w:bookmarkStart w:id=\"52\" w:name=\"kept\"/><w:r><w:t>Kept</w:t></w:r><w:bookmarkEnd w:id=\"52\"/></w:p>"},
         {"type": "raw", "xml": "<w:p><w:fldSimple w:instr=\" REF kept \\h \"><w:r><w:t>WRONG</w:t></w:r></w:fldSimple></w:p>"},
         {"type": "raw", "xml": "<w:p><w:fldSimple w:instr=\" REF kept \\* MERGEFORMAT \"><w:r><w:t>WRONG</w:t></w:r></w:fldSimple></w:p>"},
+        {"type": "raw", "xml": "<w:p><w:fldSimple w:instr=\" REF kept \\p \"><w:r><w:t>above</w:t></w:r></w:fldSimple></w:p>"},
     ]));
     let mut doc = Document::from_bytes(support::sample()).unwrap();
     doc.insert(Place::End, &c.blocks, &WriteOptions::default())
         .unwrap();
-    let before = doc.to_bytes().unwrap();
     let n = doc.update_fields().unwrap();
-    assert_eq!(n, 0, "switched REFs must keep their results");
-    assert_eq!(doc.to_bytes().unwrap(), before);
-    let mut doc = Document::from_bytes(before).unwrap();
+    assert_eq!(n, 2, "REF \\h and \\* MERGEFORMAT must update");
+    let after = doc.to_bytes().unwrap();
+    valid(&after);
+    // Second run is a no-op and preserves exact bytes.
+    let mut doc = Document::from_bytes(after.clone()).unwrap();
+    assert_eq!(doc.update_fields().unwrap(), 0);
+    assert_eq!(doc.to_bytes().unwrap(), after);
     for f in doc.views().unwrap().fields() {
         if f.kind == "REF" && f.code.contains("kept") {
-            assert_eq!(f.result, "WRONG", "{f:?}");
+            if f.code.contains("\\p") {
+                assert_eq!(f.result, "above", "{f:?}");
+            } else {
+                assert_eq!(f.result, "Kept", "{f:?}");
+            }
         }
     }
 }

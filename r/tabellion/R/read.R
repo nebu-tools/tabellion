@@ -30,14 +30,16 @@ key <- function(name, empty = character(), as = name) field(as, function(i) i[[n
 #'   (`p:...` for a paragraph Word saved, `t:...` for a table, else `#index`),
 #'   `kind` (`paragraph`, `table`, `content_control`, `section`, `bookmark`
 #'   or `other`), `style` (the style id), `style_name` (the name Word
-#'   shows), `level` (the outline level of a heading) and `text`.
+#'   shows), `level` (the outline level of a heading), `list` (the list
+#'   number or bullet Word shows) and `text`.
 #' @export
 #' @examples
 #' doc <- open_docx(system.file("examples", "report-template.docx", package = "tabellion"))
 #' docx_blocks(doc)
 docx_blocks <- function(doc) {
   frame(view(doc, "blocks"), list(
-    key("id"), key("kind"), key("style"), key("style_name"), key("level", integer()), key("text")
+    key("id"), key("kind"), key("style"), key("style_name"), key("level", integer()),
+    key("list"), key("text")
   ))
 }
 

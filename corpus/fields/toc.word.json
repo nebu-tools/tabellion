@@ -1,0 +1,292 @@
+{
+    "file":  "toc.docx",
+    "opened":  true,
+    "error":  null,
+    "word_version":  "16.0 build 16.0.20326",
+    "compatibility_mode":  15,
+    "converted":  false,
+    "paragraphs":  [
+                       {
+                           "style":  "TOC 1",
+                           "text":  "Introduction\t1\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "TOC 2",
+                           "text":  "Study area\t1\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "TOC 1",
+                           "text":  "Results\t1\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Figure 1: Map of the marsh\t1\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Figure 2: Breeding pairs\t1\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 1",
+                           "text":  "Introduction\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 2",
+                           "text":  "Study area\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 3",
+                           "text":  "Too deep for 1-2\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Figure 1: Map of the marsh\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Heading 1",
+                           "text":  "Results\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Figure 2: Breeding pairs\r",
+                           "list":  "",
+                           "in_table":  false
+                       }
+                   ],
+    "table_count":  0,
+    "tables":  [
+
+               ],
+    "table_styles":  [
+                         {
+                             "name":  "Report Table",
+                             "builtin":  false
+                         },
+                         {
+                             "name":  "Table Grid",
+                             "builtin":  true
+                         },
+                         {
+                             "name":  "Table Normal",
+                             "builtin":  true
+                         }
+                     ],
+    "captions":  {
+                     "Table":  [
+
+                               ],
+                     "Figure":  [
+                                    "Figure 1: Map of the marsh",
+                                    "Figure 2: Breeding pairs"
+                                ],
+                     "Equation":  [
+
+                                  ]
+                 },
+    "bookmarks":  [
+                      "_Toc100000001",
+                      "_Toc100000002",
+                      "_Toc100000003",
+                      "_Toc100000004",
+                      "_Toc100000005"
+                  ],
+    "fields_before":  [
+                          {
+                              "story":  1,
+                              "code":  "TOC \\o \"1-2\" \\h \\z \\u",
+                              "result":  "Introduction\t1\rStudy area\t1\rResults\t1\r"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "HYPERLINK \\l \"_Toc100000001\"",
+                              "result":  "Introduction\t1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "PAGEREF _Toc100000001 \\h",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "HYPERLINK \\l \"_Toc100000002\"",
+                              "result":  "Study area\t1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "PAGEREF _Toc100000002 \\h",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "HYPERLINK \\l \"_Toc100000003\"",
+                              "result":  "Results\t1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "PAGEREF _Toc100000003 \\h",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "TOC \\h \\z \\c \"Figure\"",
+                              "result":  "Figure 1: Map of the marsh\t1\rFigure 2: Breeding pairs\t1\r"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "HYPERLINK \\l \"_Toc100000004\"",
+                              "result":  "Figure 1: Map of the marsh\t1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "PAGEREF _Toc100000004 \\h",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "HYPERLINK \\l \"_Toc100000005\"",
+                              "result":  "Figure 2: Breeding pairs\t1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "PAGEREF _Toc100000005 \\h",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "SEQ Figure",
+                              "result":  "1"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "SEQ Figure",
+                              "result":  "2"
+                          },
+                          {
+                              "story":  9,
+                              "code":  "PAGE",
+                              "result":  "1"
+                          }
+                      ],
+    "fields_after":  [
+                         {
+                             "story":  1,
+                             "code":  "TOC \\o \"1-2\" \\h \\z \\u",
+                             "result":  "Introduction\t1\rStudy area\t1\rResults\t1\r"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "HYPERLINK \\l \"_Toc100000001\"",
+                             "result":  "Introduction\t1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "PAGEREF _Toc100000001 \\h",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "HYPERLINK \\l \"_Toc100000002\"",
+                             "result":  "Study area\t1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "PAGEREF _Toc100000002 \\h",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "HYPERLINK \\l \"_Toc100000003\"",
+                             "result":  "Results\t1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "PAGEREF _Toc100000003 \\h",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "TOC \\h \\z \\c \"Figure\"",
+                             "result":  "Figure 1: Map of the marsh\t1\rFigure 2: Breeding pairs\t1\r"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "HYPERLINK \\l \"_Toc100000004\"",
+                             "result":  "Figure 1: Map of the marsh\t1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "PAGEREF _Toc100000004 \\h",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "HYPERLINK \\l \"_Toc100000005\"",
+                             "result":  "Figure 2: Breeding pairs\t1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "PAGEREF _Toc100000005 \\h",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "SEQ Figure",
+                             "result":  "1"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "SEQ Figure",
+                             "result":  "2"
+                         },
+                         {
+                             "story":  9,
+                             "code":  "PAGE",
+                             "result":  "1"
+                         }
+                     ],
+    "references":  [
+
+                   ],
+    "footnotes":  [
+
+                  ],
+    "revisions":  [
+
+                  ],
+    "equations":  0,
+    "inline_shapes":  [
+
+                      ]
+}

@@ -130,8 +130,10 @@ enum Command {
     },
     /// Update the results of fields without Word.
     ///
-    /// Recomputes every SEQ and bare REF result in the body; fields only
-    /// Word can compute keep their results. Prints how many fields changed.
+    /// Recomputes every non-layout field (SEQ, REF including \h/\n/\r/\w,
+    /// NOTEREF, STYLEREF in body, headers and footers, and TOC / Table of
+    /// Figures); fields only Word can compute keep their results. Prints how
+    /// many fields changed.
     Fields {
         /// The document to read.
         input: PathBuf,
@@ -1469,6 +1471,8 @@ mod tests {
             cell: None,
             style: None,
             style_name: None,
+            numbering: None,
+            list: None,
             text: String::new(),
             content: vec![],
             node,

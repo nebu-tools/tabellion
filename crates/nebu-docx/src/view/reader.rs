@@ -8,15 +8,15 @@ use crate::{Document, Error};
 
 use super::collect::{Collector, NoteRef, Part, Place, Rel, merge_revisions, qualified};
 use super::locate::Place as Wanted;
-use super::numbering::Numbering;
+use super::numbering::{ComputedList, Numbering, NumberingEngine, StoryCounters};
 use super::props::{self, child_val, on_off, parse_para_id};
 use super::styles::Styles;
 use super::text::{Pieces, Show, Span, roman};
 use super::walk::{self, Shared, W};
 use super::{
     Block, BlockId, BlockKind, Bookmark, Comment, ContentControl, Control, Field, HeaderFooter,
-    Image, Inline, Locator, Margins, Note, NoteKind, NumberingRef, Paragraph, Revision, Section,
-    StoryKind, Table, TextOptions,
+    Image, Inline, Locator, Margins, Note, NoteKind, Paragraph, Revision, Section, StoryKind,
+    Table, TextOptions,
 };
 
 const COMMENTS_EXTENDED: &str = "commentsExtended";
@@ -320,8 +320,10 @@ impl<'d> Reader<'d> {
         }
         let pieces = shared.pieces;
         let mut cut = Cut::new(&pieces, self.doc.limits().max_total_size);
+        let numbering = self.numbering()?;
         let (tables, table_map) = tables_from(std::mem::take(&mut c.tables), &pieces);
-        let paragraphs = self.paragraphs_from(&mut c, &pieces, &box_spans, &table_map)?;
+        let (paragraphs, list_contexts, para_rev_meta) =
+            self.paragraphs_from(&mut c, &pieces, &box_spans, &table_map, &numbering)?;
         let blocks = self.blocks_from(&c, &pieces, &paragraphs)?;
         let fields = std::mem::take(&mut c.fields)
             .into_iter()
@@ -393,7 +395,9 @@ impl<'d> Reader<'d> {
             bookmarks,
             controls,
             sections,
-            numbering: self.numbering()?,
+            numbering,
+            list_contexts,
+            para_rev_meta,
             text: Text {
                 block_spans,
                 main_boxes,
@@ -407,15 +411,28 @@ impl<'d> Reader<'d> {
 
     /// Every paragraph of every story with its content; the text of the
     /// text boxes a drawing holds goes into the drawing's item.
+    #[allow(clippy::type_complexity)]
     fn paragraphs_from(
         &self,
         c: &mut Collector<'_>,
         pieces: &Pieces,
         box_spans: &HashMap<NodeId, Span>,
         table_map: &HashMap<usize, usize>,
-    ) -> Result<Vec<Paragraph>, Error> {
+        numbering: &Numbering,
+    ) -> Result<
+        (
+            Vec<Paragraph>,
+            HashMap<NodeId, ComputedList>,
+            Vec<(usize, bool, bool)>,
+        ),
+        Error,
+    > {
         let raw = std::mem::take(&mut c.paragraphs);
         let mut out = Vec::with_capacity(raw.len());
+        let mut engine = NumberingEngine::new(numbering, &self.styles);
+        let mut story_counters: HashMap<usize, StoryCounters> = HashMap::new();
+        let mut list_contexts: HashMap<NodeId, ComputedList> = HashMap::new();
+        let mut para_rev_meta: Vec<(usize, bool, bool)> = Vec::with_capacity(raw.len());
         for (index, p) in raw.into_iter().enumerate() {
             let mut content = p.content;
             for (i, boxes) in std::mem::take(&mut content.boxes) {
@@ -435,10 +452,31 @@ impl<'d> Reader<'d> {
             let t = self.tree(&p.location.part)?;
             let props = props::paragraph_props(t, p.node)?;
             let style = self.styles.paragraph_style(props.style.as_deref());
+            let num_ref = engine.resolve_paragraph(props.numbering.as_ref(), style);
+            // Under Revisions::Accepted, a paragraph whose mark (or enclosing
+            // row) is deleted does not advance numbering.
+            let list = if !p.mark_deleted
+                && let Some(nr) = &num_ref
+                && let Some(computed) = story_counters
+                    .entry(p.story_id)
+                    .or_default()
+                    .advance(&mut engine, nr)
+            {
+                let text = computed.text.clone();
+                if p.location.story == StoryKind::Main {
+                    list_contexts.insert(p.node, computed);
+                }
+                Some(text)
+            } else {
+                None
+            };
+            para_rev_meta.push((p.story_id, p.mark_deleted, p.mark_inserted));
             out.push(Paragraph {
                 index,
                 style: props.style.clone().or_else(|| style.map(|s| s.id.clone())),
                 style_name: style.map(|s| s.display_name.clone()).or(props.style),
+                numbering: num_ref,
+                list,
                 text: pieces.item_text(p.span, Show::VIEWS),
                 cell: p.cell.map(|mut r| {
                     r.table = table_map.get(&r.table).copied().unwrap_or(r.table);
@@ -449,7 +487,7 @@ impl<'d> Reader<'d> {
                 node: p.node,
             });
         }
-        Ok(out)
+        Ok((out, list_contexts, para_rev_meta))
     }
 
     fn blocks_from(
@@ -485,6 +523,7 @@ impl<'d> Reader<'d> {
                 style_name: None,
                 level: None,
                 numbering: None,
+                list: None,
                 text,
                 element: None,
                 control: None,
@@ -502,11 +541,10 @@ impl<'d> Reader<'d> {
                         .filter(|&l| l < 9)
                         .map(|l| l + 1)
                         .or_else(|| style.and_then(|s| s.outline_level));
-                    block.numbering = match p.numbering {
-                        Some((id, level)) => Some(NumberingRef { id, level }),
-                        None => style.and_then(|s| s.numbering.clone()),
+                    if let Some(&pi) = by_node.get(&n) {
+                        block.numbering = paragraphs[pi].numbering.clone();
+                        block.list = paragraphs[pi].list.clone();
                     }
-                    .filter(|r| r.id != "0");
                 }
                 BlockKind::Table => {
                     if let Some(pr) = t.child(n, Some(W), "tblPr")? {
@@ -942,6 +980,10 @@ pub struct Views {
     controls: Vec<Control>,
     sections: Vec<Section>,
     numbering: Numbering,
+    list_contexts: HashMap<NodeId, ComputedList>,
+    /// Per-paragraph `(story_id, mark_deleted, mark_inserted)` for computing
+    /// list numbers under `Revisions::Rejected` and `Revisions::Current`.
+    para_rev_meta: Vec<(usize, bool, bool)>,
     text: Text,
     pieces: Pieces,
 }
@@ -1036,6 +1078,50 @@ impl Views {
     /// The numbering definitions and instances. No cost.
     pub fn numbering(&self) -> &Numbering {
         &self.numbering
+    }
+
+    /// Computes the list string (`ListFormat.ListString`) for every paragraph
+    /// in [`Views::paragraphs()`] under the requested revision view:
+    ///
+    /// - `Revisions::Accepted`: paragraphs whose paragraph mark (or enclosing
+    ///   row) is deleted do not advance numbering and return `None`.
+    /// - `Revisions::Rejected`: paragraphs whose paragraph mark (or enclosing
+    ///   row) is inserted do not advance numbering and return `None`.
+    /// - `Revisions::Current`: all paragraphs advance numbering.
+    pub fn list_numbers(&self, revisions: super::Revisions) -> Vec<Option<String>> {
+        if revisions == super::Revisions::Accepted {
+            return self.paragraphs.iter().map(|p| p.list.clone()).collect();
+        }
+        let mut engine = NumberingEngine::new(&self.numbering, &self.styles);
+        let mut story_counters: HashMap<usize, StoryCounters> = HashMap::new();
+        let mut out = Vec::with_capacity(self.paragraphs.len());
+        for (p, &(story_id, mark_deleted, mark_inserted)) in
+            self.paragraphs.iter().zip(&self.para_rev_meta)
+        {
+            let skip = match revisions {
+                super::Revisions::Accepted => mark_deleted,
+                super::Revisions::Rejected => mark_inserted,
+                super::Revisions::Current => false,
+            };
+            let list = if !skip
+                && let Some(nr) = &p.numbering
+                && let Some(computed) = story_counters
+                    .entry(story_id)
+                    .or_default()
+                    .advance(&mut engine, nr)
+            {
+                Some(computed.text)
+            } else {
+                None
+            };
+            out.push(list);
+        }
+        out
+    }
+
+    /// Computed list contexts for main-story paragraphs under `Revisions::Accepted`.
+    pub(crate) fn list_contexts(&self) -> &HashMap<NodeId, ComputedList> {
+        &self.list_contexts
     }
 
     /// The blocks a label spans, in order: a table's caption and the table,

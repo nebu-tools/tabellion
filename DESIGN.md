@@ -269,9 +269,12 @@ story) and gives what a reader needs (text, cells, codes, authors).
   argument. Every lookup is a hash lookup.
 - `Views::numbering()` gives the abstract definitions with their levels
   (start, format, text, style, restart, legal numbering), and instances with
-  their level overrides, as read. Computing the number Word shows for a list
-  paragraph needs these and the order of the paragraphs; it comes with the
-  field update, in a later change.
+  their level overrides, as read. Each paragraph and block also carries its
+  computed `list` string (`ListFormat.ListString`), resolved through direct
+  `numPr`, style inheritance (`basedOn`), `numStyleLink`/`styleLink`,
+  `lvlOverride`, `lvlRestart`, `isLgl` and per-`abstractNum` counters under
+  `Revisions::Accepted`; `Views::list_numbers(revisions)` computes the same
+  for `Revisions::Rejected` and `Revisions::Current`.
 - `Views::sections()` gives each section's page size and orientation,
   margins, columns, the usable text width, how the section starts, the first
   and last block, and its headers and footers by kind (default, first, even)
@@ -418,8 +421,8 @@ key named after the view:
 
 | Key | Items |
 | --- | --- |
-| `blocks` | `id`, `shared_para_id`, `index`, `kind`, `style`, `style_name`, `level`, `numbering`, `text`, `element`, `control`, `content` |
-| `paragraphs` | `index`, `location`, `cell`, `style`, `style_name`, `text`, `content` |
+| `blocks` | `id`, `shared_para_id`, `index`, `kind`, `style`, `style_name`, `level`, `numbering`, `list`, `text`, `element`, `control`, `content` |
+| `paragraphs` | `index`, `location`, `cell`, `style`, `style_name`, `numbering`, `list`, `text`, `content` |
 | `styles` | `id`, `name`, `display_name`, `local_names`, `kind`, `built_in`, `default`, `hidden`, `based_on`, `next`, `linked`, `outline_level`, `numbering` |
 | `tables` | `index`, `id`, `location`, `parent`, `style`, `row_count`, `column_count`, `cells`, `rows` |
 | `fields` | `index`, `kind`, `code`, `result`, `simple`, `parent`, `location` |
@@ -826,7 +829,7 @@ let opts = WriteOptions { track: Some(Track::now("Analyst")), ..opts };    // tr
 revise::replace_in_paragraph(&mut doc, para, "old", "new", Some(&track))?;
 revise::replace_all(&mut doc, &paragraphs, "old", "new", Some(&track))?;   // reports refusals
 revise::settle(&mut doc, /* accept */ true, Some("Analyst"))?;
-doc.update_fields()?;                                                       // SEQ and plain REF
+doc.update_fields()?;                                                       // all non-layout fields
 let span: Vec<&Block> = doc.views()?.labelled("tab-sites")?;                // caption and table
 ```
 
@@ -1029,11 +1032,11 @@ that `replacing()` replaces stays as a tracked deletion.
 | `table_style(name, font, size, header, band_fill, first_column, top, bottom, left, right, inside_h, inside_v, padding, numbers)` | A table style defined in R. |
 | `typst_table_style(file_or_source, name)` | A table style defined in Typst. |
 | `rule(width, color, style)` | A border line for a table style. |
-| `docx_blocks(doc)` | Blocks as a data frame: id, kind, style, style name, level, text. |
+| `docx_blocks(doc)` | Blocks as a data frame: id, kind, style, style name, level, list, text. |
 | `docx_tables(doc, header, convert)` | All tables as data frames, with typed columns. |
 | `docx_text(doc, revisions)`, `docx_fields(doc)`, `docx_comments(doc)`, `docx_revisions(doc)`, `docx_images(doc)`, `docx_styles(doc)` | Reading back. |
 | `accept_revisions(doc, author)`, `reject_revisions(doc, author)` | Settle revisions. |
-| `update_fields(doc)` | Recompute `SEQ` and `REF` results. |
+| `update_fields(doc)` | Recompute all non-layout field results (`SEQ`, `REF`, `NOTEREF`, `STYLEREF`, `TOC`). |
 
 `style` in `add_table` takes the name of a table style the document has, as
 Word shows it (for example one the template defines), or a definition from

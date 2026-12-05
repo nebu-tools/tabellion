@@ -1,0 +1,431 @@
+{
+    "file":  "numbering.docx",
+    "opened":  true,
+    "error":  null,
+    "word_version":  "16.0 build 16.0.20326",
+    "compatibility_mode":  15,
+    "converted":  false,
+    "paragraphs":  [
+                       {
+                           "style":  "Num Base",
+                           "text":  "First section\r",
+                           "list":  "1.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Num Child",
+                           "text":  "First child\r",
+                           "list":  "1.1.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Num Child",
+                           "text":  "Second child\r",
+                           "list":  "1.2.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Num Base",
+                           "text":  "Deep child\r",
+                           "list":  "1.2.1.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Num Base",
+                           "text":  "Not numbered\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Num Base",
+                           "text":  "Second section\r",
+                           "list":  "2.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Num Child",
+                           "text":  "Restarted child\r",
+                           "list":  "2.1.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Starts at five\r",
+                           "list":  "5.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Child five point one\r",
+                           "list":  "5.1.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Overridden level c\r",
+                           "list":  "f)",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Overridden level d\r",
+                           "list":  "g)",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Top one\r",
+                           "list":  "1.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Sub a\r",
+                           "list":  "a)",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Sub b referencing a relative:a)\r",
+                           "list":  "b)",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Top two\r",
+                           "list":  "2.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Sub under two referencing 1a relative:1.a)\r",
+                           "list":  "a)",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Roman one\r",
+                           "list":  "I.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Roman two\r",
+                           "list":  "II.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Legal child\r",
+                           "list":  "2.1",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Zero padded\r",
+                           "list":  "01",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Ordinal first\r",
+                           "list":  "1st",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Ordinal second\r",
+                           "list":  "2nd",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Upper letter\r",
+                           "list":  "(A)",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Bullet item\r",
+                           "list":  "•",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Group 1\r",
+                           "list":  "1.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "No restart a\r",
+                           "list":  "a.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Roman i\r",
+                           "list":  "i.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "No restart b\r",
+                           "list":  "b.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Roman ii (not restarted by lvl 1)\r",
+                           "list":  "ii.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Group 2\r",
+                           "list":  "2.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Still c (lvlRestart=0)\r",
+                           "list":  "c.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Restarted i (lvlRestart=1)\r",
+                           "list":  "i.",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Linked A\r",
+                           "list":  "Part A:",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Linked B\r",
+                           "list":  "Part B:",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Plain hier:1.2\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Full hier:1.2\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Plain 1a:a)\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Full 1a:1.a)\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Relative outside 1a:1.a)\r",
+                           "list":  "",
+                           "in_table":  false
+                       },
+                       {
+                           "style":  "Normal",
+                           "text":  "Unnumbered ref:0\r",
+                           "list":  "",
+                           "in_table":  false
+                       }
+                   ],
+    "table_count":  0,
+    "tables":  [
+
+               ],
+    "table_styles":  [
+                         {
+                             "name":  "Report Table",
+                             "builtin":  false
+                         },
+                         {
+                             "name":  "Table Grid",
+                             "builtin":  true
+                         },
+                         {
+                             "name":  "Table Normal",
+                             "builtin":  true
+                         }
+                     ],
+    "captions":  {
+                     "Table":  [
+
+                               ],
+                     "Figure":  [
+
+                                ],
+                     "Equation":  [
+
+                                  ]
+                 },
+    "bookmarks":  [
+                      "hier_one",
+                      "hier_one_two",
+                      "item_1a",
+                      "unnumbered"
+                  ],
+    "fields_before":  [
+                          {
+                              "story":  1,
+                              "code":  "REF item_1a \\r",
+                              "result":  "a)"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF item_1a \\r",
+                              "result":  "1.a)"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF hier_one_two \\n",
+                              "result":  "1.2"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF hier_one_two \\w",
+                              "result":  "1.2"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF item_1a \\n",
+                              "result":  "a)"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF item_1a \\w",
+                              "result":  "1.a)"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF item_1a \\r",
+                              "result":  "1.a)"
+                          },
+                          {
+                              "story":  1,
+                              "code":  "REF unnumbered \\n",
+                              "result":  "0"
+                          },
+                          {
+                              "story":  9,
+                              "code":  "PAGE",
+                              "result":  "1"
+                          }
+                      ],
+    "fields_after":  [
+                         {
+                             "story":  1,
+                             "code":  "REF item_1a \\r",
+                             "result":  "a)"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF item_1a \\r",
+                             "result":  "1.a)"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF hier_one_two \\n",
+                             "result":  "1.2"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF hier_one_two \\w",
+                             "result":  "1.2"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF item_1a \\n",
+                             "result":  "a)"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF item_1a \\w",
+                             "result":  "1.a)"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF item_1a \\r",
+                             "result":  "1.a)"
+                         },
+                         {
+                             "story":  1,
+                             "code":  "REF unnumbered \\n",
+                             "result":  "0"
+                         },
+                         {
+                             "story":  9,
+                             "code":  "PAGE",
+                             "result":  "1"
+                         }
+                     ],
+    "references":  [
+                       {
+                           "code":  "REF item_1a \\r",
+                           "result":  "a)",
+                           "target":  "Sub a"
+                       },
+                       {
+                           "code":  "REF item_1a \\r",
+                           "result":  "1.a)",
+                           "target":  "Sub a"
+                       },
+                       {
+                           "code":  "REF hier_one_two \\n",
+                           "result":  "1.2",
+                           "target":  "Second child"
+                       },
+                       {
+                           "code":  "REF hier_one_two \\w",
+                           "result":  "1.2",
+                           "target":  "Second child"
+                       },
+                       {
+                           "code":  "REF item_1a \\n",
+                           "result":  "a)",
+                           "target":  "Sub a"
+                       },
+                       {
+                           "code":  "REF item_1a \\w",
+                           "result":  "1.a)",
+                           "target":  "Sub a"
+                       },
+                       {
+                           "code":  "REF item_1a \\r",
+                           "result":  "1.a)",
+                           "target":  "Sub a"
+                       },
+                       {
+                           "code":  "REF unnumbered \\n",
+                           "result":  "0",
+                           "target":  "Not numbered"
+                       }
+                   ],
+    "footnotes":  [
+
+                  ],
+    "revisions":  [
+
+                  ],
+    "equations":  0,
+    "inline_shapes":  [
+
+                      ]
+}

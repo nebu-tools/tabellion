@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::view::BlockKind;
+use crate::view::{BlockKind, ComputedList, Style, StyleKind, Styles, format_number};
 use crate::xml::{NodeId, Tree};
 use crate::{Document, Error, ns};
 
@@ -68,6 +68,8 @@ struct Field {
     /// Nested in another field's code, where its result is part of that
     /// code: never written.
     in_code: bool,
+    /// The enclosing `w:p` element of this field, if any.
+    para: Option<NodeId>,
     /// The cached result text, separators included.
     old: String,
 }
@@ -81,6 +83,8 @@ enum Event {
     FieldEnd(usize),
     Open(String, String),
     Close(String),
+    /// End of a `w:p` element, so bookmarks spanning paragraphs keep boundaries.
+    ParaEnd,
     /// A body paragraph with this outline level (1 to 9) was passed.
     Heading(u8),
 }
@@ -91,7 +95,7 @@ struct Open {
 }
 
 /// Splits a field code into words; quoted words keep their spaces.
-fn words(code: &str) -> Vec<String> {
+pub(crate) fn words(code: &str) -> Vec<String> {
     let mut out = vec![];
     let mut cur = String::new();
     let mut quoted = false;
@@ -160,18 +164,117 @@ fn alpha(n: u64, upper: bool) -> String {
 }
 
 fn format(n: u64, w: &[String]) -> String {
-    let fmt = w
-        .iter()
-        .position(|x| x == "\\*")
-        .and_then(|i| w.get(i + 1))
-        .map(String::as_str);
-    match fmt {
-        Some("ALPHABETIC") => alpha(n, true),
-        Some("alphabetic") => alpha(n, false),
-        Some("ROMAN") => roman(n, true),
-        Some("roman") => roman(n, false),
-        _ => n.to_string(),
+    let mut i = 0;
+    while i < w.len() {
+        if w[i] == "\\*"
+            && let Some(fmt) = w.get(i + 1).map(String::as_str)
+        {
+            match fmt {
+                "ALPHABETIC" => return alpha(n, true),
+                "alphabetic" => return alpha(n, false),
+                "ROMAN" => return roman(n, true),
+                "roman" => return roman(n, false),
+                _ if fmt.eq_ignore_ascii_case("ARABIC") => return n.to_string(),
+                _ if fmt.eq_ignore_ascii_case("ORDINAL") => {
+                    return match i64::try_from(n) {
+                        Ok(v) => format_number(v, "ordinal"),
+                        Err(_) => n.to_string(),
+                    };
+                }
+                _ if fmt.eq_ignore_ascii_case("CARDTEXT") => {
+                    return match i64::try_from(n) {
+                        Ok(v) => format_number(v, "cardinalText"),
+                        Err(_) => n.to_string(),
+                    };
+                }
+                _ if fmt.eq_ignore_ascii_case("ORDTEXT") => {
+                    return match i64::try_from(n) {
+                        Ok(v) => format_number(v, "ordinalText"),
+                        Err(_) => n.to_string(),
+                    };
+                }
+                _ => {}
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
     }
+    n.to_string()
+}
+
+/// Applies `\* Upper`, `\* Lower`, `\* FirstCap`, `\* Caps` switches to a
+/// field's text result.
+fn apply_text_format(s: String, w: &[String]) -> String {
+    let mut i = 0;
+    while i < w.len() {
+        if w[i] == "\\*"
+            && let Some(fmt) = w.get(i + 1).map(String::as_str)
+        {
+            if fmt.eq_ignore_ascii_case("UPPER") {
+                return s.to_uppercase();
+            } else if fmt.eq_ignore_ascii_case("LOWER") {
+                return s.to_lowercase();
+            } else if fmt.eq_ignore_ascii_case("FIRSTCAP") {
+                let mut c = s.chars();
+                return match c.next() {
+                    None => String::new(),
+                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                };
+            } else if fmt.eq_ignore_ascii_case("CAPS") {
+                let mut out = String::with_capacity(s.len());
+                let mut new_word = true;
+                for ch in s.chars() {
+                    if ch.is_whitespace() {
+                        new_word = true;
+                        out.push(ch);
+                    } else if new_word {
+                        new_word = false;
+                        out.extend(ch.to_uppercase());
+                    } else {
+                        out.push(ch);
+                    }
+                }
+                return out;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    s
+}
+
+/// Strips non-delimiter text before the number when `\t` is given with
+/// `\n`, `\r`, or `\w`.
+fn suppress_non_delimiters(s: &str) -> String {
+    if let Some(pos) = s.find(|c: char| c.is_ascii_digit()) {
+        s[pos..].to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// True if `w` contains a numeric formatting switch (`\* ROMAN`, `\* ARABIC`,
+/// etc., excluding `MERGEFORMAT`/`CHARFORMAT`) that overrides `SEQ \h`.
+fn has_seq_format_switch(w: &[String]) -> bool {
+    let mut i = 0;
+    while i < w.len() {
+        if w[i] == "\\*"
+            && let Some(fmt) = w.get(i + 1).map(String::as_str)
+        {
+            if matches!(
+                fmt.to_ascii_uppercase().as_str(),
+                "ALPHABETIC" | "ROMAN" | "ARABIC" | "ORDINAL" | "CARDTEXT" | "ORDTEXT"
+            ) {
+                return true;
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// The number a `SEQ` field shows, counting through `counters`, which are
@@ -200,14 +303,15 @@ fn seq_number(
     {
         return None;
     }
+    let hidden = w.iter().any(|x| x.eq_ignore_ascii_case("\\h")) && !has_seq_format_switch(&w);
     // `\c` repeats the number last shown, not the counter next in line.
     // A hidden repeat stays hidden and advances neither counter.
     if w.iter().any(|x| x.eq_ignore_ascii_case("\\c")) {
-        if w.iter().any(|x| x.eq_ignore_ascii_case("\\h")) {
+        if hidden {
             return None;
         }
         let n = emitted.get(&id).copied().unwrap_or(0);
-        return Some(format(n, &w));
+        return Some(apply_text_format(format(n, &w), &w));
     }
     let c = counters.entry((id.clone(), restart)).or_insert(0);
     let reset = w
@@ -220,56 +324,43 @@ fn seq_number(
     } else {
         *c = c.saturating_add(1);
     }
-    if w.iter().any(|x| x.eq_ignore_ascii_case("\\h")) {
+    if hidden {
         return None;
     }
-    let out = format(*c, &w);
+    let out = apply_text_format(format(*c, &w), &w);
     emitted.insert(id, *c);
     Some(out)
 }
 
-/// Collects fields and label texts in one pass. `markers` holds the nodes
-/// past deletions in the body stand after: an empty replacement deletes,
-/// and what follows it renumbers. What stands before keeps its bytes.
-/// True if the node itself sits in a subtree the main walk skips:
-/// deleted or moved-away runs, text boxes, or fallback content.
-fn under_excluded(t: &Tree, mut n: NodeId, stop: NodeId) -> Result<bool, Error> {
-    loop {
-        if n == stop {
-            return Ok(false);
-        }
-        if let Some(name) = t.name(n)? {
-            if name.namespace == Some(W)
-                && matches!(
-                    name.local,
-                    "txbxContent" | "del" | "moveFrom" | "delInstrText"
-                )
-            {
-                return Ok(true);
-            }
-            if name.namespace == Some(MC) && name.local == "Fallback" {
-                return Ok(true);
-            }
-        }
-        let Some(p) = t.parent(n)? else {
-            return Ok(false);
-        };
-        n = p;
-    }
+/// True if a `w:tr` element is marked deleted or moved away in its `w:trPr`.
+fn row_deleted(t: &Tree, tr: NodeId) -> Result<bool, Error> {
+    let Some(trpr) = t.child(tr, Some(W), "trPr")? else {
+        return Ok(false);
+    };
+    Ok(t.child(trpr, Some(W), "del")?.is_some() || t.child(trpr, Some(W), "moveFrom")?.is_some())
+}
+
+struct Collected {
+    fields: Vec<Field>,
+    events: Vec<Event>,
+    /// Lowercased bookmark name -> the `w:p` where the bookmark starts.
+    bookmark_para: HashMap<String, NodeId>,
 }
 
 fn collect(
     t: &Tree,
-    body: NodeId,
+    root: NodeId,
     inserted: &HashSet<NodeId>,
     labels: &HashSet<String>,
     markers: &HashSet<NodeId>,
     all: bool,
     headings: &HashMap<NodeId, u8>,
-) -> Result<(Vec<Field>, Vec<Event>), Error> {
+) -> Result<Collected, Error> {
     let mut fields: Vec<Field> = vec![];
     let mut events = vec![];
     let mut open: Vec<Open> = vec![];
+    let mut bookmark_para: HashMap<String, NodeId> = HashMap::new();
+    let mut pending_bm_para: Vec<String> = vec![];
     // Bookmarks enclosing the current node, for the write anchor below.
     // Only followed bookmarks can resolve a REF, so the rest stay out,
     // like in the events.
@@ -278,14 +369,32 @@ fn collect(
     // bookmark, and honors heading restarts; the insertion pass only
     // touches fields at or after the edit.
     let mut after = all;
-    // Explicit stack: (node, inside inserted content). Children are pushed
-    // in reverse so they pop in order.
-    let mut stack: Vec<(NodeId, bool)> = vec![];
-    let kids: Vec<NodeId> = t.elements(body)?.collect();
-    for k in kids.into_iter().rev() {
-        stack.push((k, false));
+    enum WalkItem {
+        Node(NodeId, bool, Option<NodeId>),
+        CloseSimpleField(usize),
+        ClosePara,
     }
-    while let Some((n, inside0)) = stack.pop() {
+    // Explicit stack: children are pushed in reverse so they pop in order.
+    let mut stack: Vec<WalkItem> = vec![];
+    let kids: Vec<NodeId> = t.elements(root)?.collect();
+    for k in kids.into_iter().rev() {
+        stack.push(WalkItem::Node(k, false, None));
+    }
+    while let Some(item) = stack.pop() {
+        let (n, inside0, para0) = match item {
+            WalkItem::CloseSimpleField(index) => {
+                if let Some(pos) = open.iter().rposition(|o| o.index == index) {
+                    open.remove(pos);
+                }
+                events.push(Event::FieldEnd(index));
+                continue;
+            }
+            WalkItem::ClosePara => {
+                events.push(Event::ParaEnd);
+                continue;
+            }
+            WalkItem::Node(n, inside0, para0) => (n, inside0, para0),
+        };
         // Past a deletion the numbers change: what follows renumbers,
         // while what stands before keeps its bytes.
         if markers.contains(&n) {
@@ -301,6 +410,17 @@ fn collect(
         }
         let Some(name) = t.name(n)? else { continue };
         let local = name.local;
+        let is_para = name.namespace == Some(W) && local == "p";
+        let para = if is_para {
+            if !pending_bm_para.is_empty() {
+                for bm in pending_bm_para.drain(..) {
+                    bookmark_para.entry(bm).or_insert(n);
+                }
+            }
+            Some(n)
+        } else {
+            para0
+        };
         if name.namespace == Some(MC) && local == "Fallback" {
             continue;
         }
@@ -314,6 +434,7 @@ fn collect(
         if name.namespace == Some(W) {
             match local {
                 "txbxContent" | "del" | "moveFrom" | "delInstrText" => continue,
+                "tr" if row_deleted(t, n)? => continue,
                 "instrText" => {
                     if let Some(o) = open.last() {
                         let text = t.text_content(n)?;
@@ -335,170 +456,30 @@ fn collect(
                         .unwrap_or_default();
                     let index = fields.len();
                     let in_code = open.last().is_some_and(|o| !o.in_result);
-                    let mut texts = vec![];
-                    let mut seps = vec![];
-                    let mut old = String::new();
-                    // In a code, the result of a field is code text.
-                    // Otherwise the collapsed text is split around
-                    // bookmarks nested in the cached result, so a REF
-                    // elsewhere can resolve them. The anchor records what
-                    // encloses the first cached run, mirroring the main
-                    // walk below.
-                    let mut buf = String::new();
-                    let mut anchor = HashSet::new();
-                    let mut sub: Vec<(String, String)> = bstack.clone();
-                    let mut anchored = false;
-                    // True once the first retained `w:t` is scanned: the
-                    // next flush starts there and claims the in-place
-                    // number projection.
-                    let mut first_pending = false;
-                    for d in t.descendants(n)? {
-                        if under_excluded(t, d, n)? {
-                            continue;
-                        }
-                        if in_code {
-                            if t.is(d, Some(W), "instrText")? {
-                                old.push_str(&t.text_content(d)?);
-                                texts.push(d);
-                            }
-                            continue;
-                        }
-                        let Some(dname) = t.name(d)? else {
-                            continue;
-                        };
-                        if dname.namespace != Some(W) {
-                            continue;
-                        }
-                        if dname.local == "bookmarkStart" {
-                            let nm = t
-                                .attribute(d, Some(W), "name")?
-                                .map(|v| v.into_owned())
-                                .unwrap_or_default();
-                            if nm.to_lowercase().starts_with("_ref")
-                                || labels.contains(&nm.to_lowercase())
-                                || all
-                            {
-                                // A pending first `w:t` claims its event
-                                // even when it holds no text: flushing an
-                                // empty buffer puts the flagged event at
-                                // its actual position, before this mark.
-                                if !buf.is_empty() || first_pending {
-                                    events.push(Event::Text(
-                                        std::mem::take(&mut buf),
-                                        Some(index),
-                                        std::mem::take(&mut first_pending),
-                                    ));
-                                }
-                                let id = t
-                                    .attribute(d, Some(W), "id")?
-                                    .map(|v| v.into_owned())
-                                    .unwrap_or_default();
-                                events.push(Event::Open(id.clone(), nm.clone()));
-                                sub.push((id, nm));
-                            }
-                            continue;
-                        }
-                        if dname.local == "bookmarkEnd" {
-                            // See above: an empty first `w:t` still
-                            // claims its event at its position.
-                            if !buf.is_empty() || first_pending {
-                                events.push(Event::Text(
-                                    std::mem::take(&mut buf),
-                                    Some(index),
-                                    std::mem::take(&mut first_pending),
-                                ));
-                            }
-                            let id = t
-                                .attribute(d, Some(W), "id")?
-                                .map(|v| v.into_owned())
-                                .unwrap_or_default();
-                            events.push(Event::Close(id.clone()));
-                            if let Some(k) = sub.iter().position(|(i, _)| i == &id) {
-                                sub.remove(k);
-                            }
-                            continue;
-                        }
-                        match dname.local {
-                            "t" => {
-                                if texts.is_empty() && !anchored {
-                                    anchored = true;
-                                    anchor =
-                                        sub.iter().map(|(_, name)| name.to_lowercase()).collect();
-                                }
-                                if texts.is_empty() {
-                                    // The first retained `w:t` starts
-                                    // here: flush any separators before
-                                    // it so they cannot claim the
-                                    // in-place number projection.
-                                    if !buf.is_empty() {
-                                        events.push(Event::Text(
-                                            std::mem::take(&mut buf),
-                                            Some(index),
-                                            false,
-                                        ));
-                                    }
-                                    first_pending = true;
-                                }
-                                old.push_str(&t.text_content(d)?);
-                                texts.push(d);
-                                buf.push_str(&t.text_content(d)?);
-                            }
-                            "tab" => {
-                                old.push('\t');
-                                seps.push(d);
-                                buf.push('\t');
-                            }
-                            "cr" => {
-                                old.push('\n');
-                                seps.push(d);
-                                buf.push('\n');
-                            }
-                            "noBreakHyphen" => {
-                                old.push('\u{2011}');
-                                seps.push(d);
-                                buf.push('\u{2011}');
-                            }
-                            "br" => {
-                                // A page or column break is no text of a label.
-                                if t.attribute(d, Some(W), "type")?
-                                    .is_some_and(|v| v != "textWrapping")
-                                {
-                                    continue;
-                                }
-                                old.push('\n');
-                                seps.push(d);
-                                buf.push('\n');
-                            }
-                            _ => {}
-                        }
-                    }
                     fields.push(Field {
                         code,
-                        texts,
-                        seps,
+                        texts: vec![],
+                        seps: vec![],
                         end: None,
                         end_mark: None,
                         simple: Some(n),
                         separated: true,
-                        anchor,
+                        anchor: HashSet::new(),
                         after,
                         inside,
                         in_code,
-                        old: old.clone(),
+                        para,
+                        old: String::new(),
                     });
-                    if in_code {
-                        events.push(Event::Text(old, Some(index), false));
-                    } else if !buf.is_empty() || first_pending {
-                        // An empty trailing cache still emits its
-                        // flagged event rather than falling back to
-                        // the end marker.
-                        events.push(Event::Text(
-                            buf,
-                            Some(index),
-                            std::mem::take(&mut first_pending),
-                        ));
+                    open.push(Open {
+                        index,
+                        in_result: true,
+                    });
+                    stack.push(WalkItem::CloseSimpleField(index));
+                    let kids: Vec<NodeId> = t.elements(n)?.collect();
+                    for k in kids.into_iter().rev() {
+                        stack.push(WalkItem::Node(k, inside, para));
                     }
-                    events.push(Event::FieldEnd(index));
                     continue;
                 }
                 "fldChar" => {
@@ -521,6 +502,7 @@ fn collect(
                                 after,
                                 inside,
                                 in_code,
+                                para,
                                 old: String::new(),
                             });
                         }
@@ -547,6 +529,13 @@ fn collect(
                         .map(|v| v.into_owned())
                         .unwrap_or_default();
                     let lower = nm.to_lowercase();
+                    if all {
+                        if let Some(p) = para {
+                            bookmark_para.entry(lower.clone()).or_insert(p);
+                        } else {
+                            pending_bm_para.push(lower.clone());
+                        }
+                    }
                     if lower.starts_with("_ref") || labels.contains(&lower) || all {
                         let id = t
                             .attribute(n, Some(W), "id")?
@@ -608,18 +597,27 @@ fn collect(
                         }
                         fields[f].old.push_str(&s);
                     }
-                    events.push(Event::Text(s, field, first_wt));
+                    if field.is_none_or(|f| !fields[f].in_code) {
+                        events.push(Event::Text(s, field, first_wt));
+                    }
                     continue;
                 }
                 _ => {}
             }
         }
+        if is_para {
+            stack.push(WalkItem::ClosePara);
+        }
         let kids: Vec<NodeId> = t.elements(n)?.collect();
         for k in kids.into_iter().rev() {
-            stack.push((k, inside));
+            stack.push(WalkItem::Node(k, inside, para));
         }
     }
-    Ok((fields, events))
+    Ok(Collected {
+        fields,
+        events,
+        bookmark_para,
+    })
 }
 
 /// Updates the results after an insertion and returns how many fields
@@ -639,26 +637,771 @@ pub(crate) fn update(
         .collect();
     let main = s.main.clone();
     let empty = HashMap::new();
-    update_inner(doc, &main, &labels, nodes, deleted, false, &empty)
+    update_inner(doc, &main, &labels, nodes, deleted, false, &empty, None)
 }
 
-/// Recomputes every `SEQ` and bare `REF` result in the body and returns
-/// how many distinct fields changed. Fields Word alone can compute
-/// (page numbers, dates, external includes) and `REF`s with switches
-/// keep their results. `SEQ` sequences that restart at a heading level
-/// start again after each heading of that level.
+/// Footnote or endnote numbering configuration from `settings.xml` or `sectPr`.
+#[derive(Debug, Clone)]
+struct NotePr {
+    fmt: Option<String>,
+    start: Option<i64>,
+    restart: Option<String>,
+}
+
+fn read_note_pr(t: &Tree, parent: NodeId, local: &str) -> Result<Option<NotePr>, Error> {
+    let Some(el) = t.child(parent, Some(W), local)? else {
+        return Ok(None);
+    };
+    let val = |child_name: &str| -> Result<Option<String>, Error> {
+        let Some(c) = t.child(el, Some(W), child_name)? else {
+            return Ok(None);
+        };
+        Ok(t.attribute(c, Some(W), "val")?.map(|v| v.into_owned()))
+    };
+    Ok(Some(NotePr {
+        fmt: val("numFmt")?,
+        start: val("numStart")?.and_then(|v| v.parse::<i64>().ok()),
+        restart: val("numRestart")?,
+    }))
+}
+
+fn effective_note_pr(
+    doc_pr: Option<&NotePr>,
+    sec_pr: Option<&NotePr>,
+    default_fmt: &str,
+) -> (String, i64, String) {
+    let fmt = sec_pr
+        .and_then(|p| p.fmt.as_deref())
+        .or_else(|| doc_pr.and_then(|p| p.fmt.as_deref()))
+        .unwrap_or(default_fmt)
+        .to_string();
+    let start = sec_pr
+        .and_then(|p| p.start)
+        .or_else(|| doc_pr.and_then(|p| p.start))
+        .unwrap_or(1);
+    let restart = sec_pr
+        .and_then(|p| p.restart.as_deref())
+        .or_else(|| doc_pr.and_then(|p| p.restart.as_deref()))
+        .unwrap_or("continuous")
+        .to_string();
+    (fmt, start, restart)
+}
+
+/// Collects valid normal note IDs from a `footnotes.xml` or `endnotes.xml` part.
+fn collect_valid_note_ids(
+    doc: &mut Document,
+    part: Option<&str>,
+    elem_local: &str,
+) -> Result<HashSet<i64>, Error> {
+    let mut ids = HashSet::new();
+    let Some(part) = part else {
+        return Ok(ids);
+    };
+    let t = doc.xml(part)?;
+    for child in t.elements(t.root_element())? {
+        if !t.is(child, Some(W), elem_local)? {
+            continue;
+        }
+        if let Some(ty) = t.attribute(child, Some(W), "type")?
+            && ty != "normal"
+        {
+            continue;
+        }
+        if let Some(id_str) = t.attribute(child, Some(W), "id")?
+            && let Ok(id) = id_str.parse::<i64>()
+        {
+            ids.insert(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// Computes the formatted note number for every bookmark that encloses a
+/// `w:footnoteReference` or `w:endnoteReference` in the body.
+fn collect_note_bookmarks(
+    doc: &mut Document,
+    main: &str,
+) -> Result<HashMap<String, String>, Error> {
+    let rels = doc.relationships(main)?;
+    let find_rel = |kind: &str| -> Option<String> {
+        rels.iter()
+            .find(|r| r.kind.rsplit('/').next() == Some(kind))
+            .and_then(|r| r.part.clone())
+    };
+    // Document-level footnotePr / endnotePr from word/settings.xml if present.
+    let (doc_fn, doc_en) = if let Some(sp) = find_rel("settings") {
+        let st = doc.xml(&sp)?;
+        let root = st.root_element();
+        (
+            read_note_pr(st, root, "footnotePr")?,
+            read_note_pr(st, root, "endnotePr")?,
+        )
+    } else {
+        (None, None)
+    };
+    let valid_fn_ids = collect_valid_note_ids(doc, find_rel("footnotes").as_deref(), "footnote")?;
+    let valid_en_ids = collect_valid_note_ids(doc, find_rel("endnotes").as_deref(), "endnote")?;
+
+    let t = doc.xml(main)?;
+    let Some(body) = t.child(t.root_element(), Some(W), "body")? else {
+        return Ok(HashMap::new());
+    };
+
+    // First collect section-level footnotePr/endnotePr in order.
+    let mut sec_prs: Vec<(Option<NotePr>, Option<NotePr>)> = vec![];
+    for child in t.elements(body)? {
+        if t.is(child, Some(W), "sectPr")? {
+            sec_prs.push((
+                read_note_pr(t, child, "footnotePr")?,
+                read_note_pr(t, child, "endnotePr")?,
+            ));
+        } else if t.is(child, Some(W), "p")?
+            && let Some(ppr) = t.child(child, Some(W), "pPr")?
+            && let Some(spr) = t.child(ppr, Some(W), "sectPr")?
+        {
+            sec_prs.push((
+                read_note_pr(t, spr, "footnotePr")?,
+                read_note_pr(t, spr, "endnotePr")?,
+            ));
+        }
+    }
+
+    let mut out: HashMap<String, String> = HashMap::new();
+    let mut sec_idx: usize = 0;
+    let mut fn_count: Option<i64> = None;
+    let mut en_count: Option<i64> = None;
+    let mut bstack: Vec<(String, String)> = vec![];
+
+    // Walk body in document order, tracking section ends and open bookmarks.
+    let mut stack: Vec<(NodeId, bool)> = vec![];
+    let kids: Vec<NodeId> = t.elements(body)?.collect();
+    for k in kids.into_iter().rev() {
+        stack.push((k, false));
+    }
+    while let Some((n, is_sec_end)) = stack.pop() {
+        if is_sec_end {
+            sec_idx += 1;
+            let (sec_fn, sec_en) = sec_prs
+                .get(sec_idx)
+                .map(|(a, b)| (a.as_ref(), b.as_ref()))
+                .unwrap_or((None, None));
+            let (_, _, fn_restart) = effective_note_pr(doc_fn.as_ref(), sec_fn, "decimal");
+            if fn_restart == "eachSect" {
+                fn_count = None;
+            }
+            let (_, _, en_restart) = effective_note_pr(doc_en.as_ref(), sec_en, "lowerRoman");
+            if en_restart == "eachSect" {
+                en_count = None;
+            }
+            continue;
+        }
+        let Some(name) = t.name(n)? else { continue };
+        if name.namespace == Some(MC) && name.local == "Fallback" {
+            continue;
+        }
+        if name.namespace == Some(W) {
+            match name.local {
+                "txbxContent" | "del" | "moveFrom" | "delInstrText" => continue,
+                "tr" if row_deleted(t, n)? => continue,
+                "bookmarkStart" => {
+                    let id = t
+                        .attribute(n, Some(W), "id")?
+                        .map(|v| v.into_owned())
+                        .unwrap_or_default();
+                    let nm = t
+                        .attribute(n, Some(W), "name")?
+                        .map(|v| v.into_owned())
+                        .unwrap_or_default();
+                    if !nm.is_empty() {
+                        bstack.push((id, nm));
+                    }
+                    continue;
+                }
+                "bookmarkEnd" => {
+                    let id = t
+                        .attribute(n, Some(W), "id")?
+                        .map(|v| v.into_owned())
+                        .unwrap_or_default();
+                    if let Some(k) = bstack.iter().position(|(i, _)| i == &id) {
+                        bstack.remove(k);
+                    }
+                    continue;
+                }
+                "footnoteReference" | "endnoteReference" => {
+                    let custom = t
+                        .attribute(n, Some(W), "customMarkFollows")?
+                        .is_some_and(|v| matches!(&*v, "1" | "true" | "on"));
+                    if custom {
+                        continue;
+                    }
+                    let Some(id_str) = t.attribute(n, Some(W), "id")? else {
+                        continue;
+                    };
+                    let Ok(note_id) = id_str.parse::<i64>() else {
+                        continue;
+                    };
+                    let is_fn = name.local == "footnoteReference";
+                    let valid_ids = if is_fn { &valid_fn_ids } else { &valid_en_ids };
+                    if !valid_ids.contains(&note_id) {
+                        continue;
+                    }
+                    let (sec_fn, sec_en) = sec_prs
+                        .get(sec_idx)
+                        .map(|(a, b)| (a.as_ref(), b.as_ref()))
+                        .unwrap_or((None, None));
+                    let (fmt, start, restart) = if is_fn {
+                        effective_note_pr(doc_fn.as_ref(), sec_fn, "decimal")
+                    } else {
+                        effective_note_pr(doc_en.as_ref(), sec_en, "lowerRoman")
+                    };
+                    if restart == "eachPage" {
+                        continue;
+                    }
+                    let counter = if is_fn { &mut fn_count } else { &mut en_count };
+                    let val = match *counter {
+                        Some(v) => v.saturating_add(1),
+                        None => start,
+                    };
+                    *counter = Some(val);
+                    let formatted = format_number(val, &fmt);
+                    for (_, bm) in &bstack {
+                        out.entry(bm.to_lowercase())
+                            .or_insert_with(|| formatted.clone());
+                    }
+                    continue;
+                }
+                "p" => {
+                    // If this paragraph ends a section, push a sentinel after its children.
+                    let ends_sec = t
+                        .child(n, Some(W), "pPr")?
+                        .and_then(|ppr| t.child(ppr, Some(W), "sectPr").ok().flatten())
+                        .is_some();
+                    if ends_sec {
+                        stack.push((n, true));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let kids: Vec<NodeId> = t.elements(n)?.collect();
+        for k in kids.into_iter().rev() {
+            stack.push((k, false));
+        }
+    }
+    Ok(out)
+}
+
+/// Visible text and style info for one accepted body paragraph, used by `STYLEREF`.
+#[derive(Debug, Clone)]
+struct BodyParaInfo {
+    node: NodeId,
+    block_idx: usize,
+    style_id: Option<String>,
+    text: String,
+    char_runs: HashMap<String, String>,
+}
+
+/// Scans body paragraphs for `STYLEREF` resolution, reflecting the current
+/// tree state (including updated `SEQ`/`REF` results).
+fn scan_body_paragraphs(
+    t: &Tree,
+    body: NodeId,
+    styles: &Styles,
+) -> Result<Vec<BodyParaInfo>, Error> {
+    let mut out = vec![];
+    let mut top_blocks: Vec<NodeId> = vec![];
+    for child in t.children(body)? {
+        if crate::view::walk::listed(t, child)? {
+            top_blocks.push(child);
+        }
+    }
+    for (block_idx, blk) in top_blocks.into_iter().enumerate() {
+        let mut stack = vec![blk];
+        while let Some(n) = stack.pop() {
+            let Some(name) = t.name(n)? else { continue };
+            if name.namespace == Some(MC) && name.local == "Fallback" {
+                continue;
+            }
+            if name.namespace != Some(W) {
+                continue;
+            }
+            match name.local {
+                "txbxContent" | "del" | "moveFrom" => continue,
+                "tr" if row_deleted(t, n)? => continue,
+                "p" => {
+                    // Skip paragraphs whose paragraph mark is deleted.
+                    if let Some(ppr) = t.child(n, Some(W), "pPr")?
+                        && let Some(rpr) = t.child(ppr, Some(W), "rPr")?
+                        && (t.child(rpr, Some(W), "del")?.is_some()
+                            || t.child(rpr, Some(W), "moveFrom")?.is_some())
+                    {
+                        continue;
+                    }
+                    let direct_style = t
+                        .child(n, Some(W), "pPr")?
+                        .and_then(|ppr| t.child(ppr, Some(W), "pStyle").ok().flatten())
+                        .and_then(|ps| {
+                            t.attribute(ps, Some(W), "val")
+                                .ok()
+                                .flatten()
+                                .map(|v| v.into_owned())
+                        });
+                    let resolved_style = styles.paragraph_style(direct_style.as_deref());
+                    let style_id = direct_style.or_else(|| resolved_style.map(|s| s.id.clone()));
+                    let (text, char_runs) = read_para_visible_text(t, n)?;
+                    out.push(BodyParaInfo {
+                        node: n,
+                        block_idx,
+                        style_id,
+                        text,
+                        char_runs,
+                    });
+                    continue;
+                }
+                _ => {
+                    let kids: Vec<NodeId> = t.elements(n)?.collect();
+                    for k in kids.into_iter().rev() {
+                        stack.push(k);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn read_para_visible_text(t: &Tree, p: NodeId) -> Result<(String, HashMap<String, String>), Error> {
+    let mut text = String::new();
+    let mut char_runs: HashMap<String, String> = HashMap::new();
+    let mut in_code: Vec<bool> = vec![];
+    // Explicit stack: (node, active character style id).
+    let mut stack: Vec<(NodeId, Option<String>)> = vec![];
+    let kids: Vec<NodeId> = t.elements(p)?.collect();
+    for k in kids.into_iter().rev() {
+        stack.push((k, None));
+    }
+    while let Some((n, rstyle)) = stack.pop() {
+        let Some(name) = t.name(n)? else { continue };
+        if name.namespace == Some(MC) && name.local == "Fallback" {
+            continue;
+        }
+        if name.namespace == Some(M) && name.local == "t" {
+            if !in_code.contains(&true) {
+                text.push_str(&t.text_content(n)?);
+            }
+            continue;
+        }
+        if name.namespace != Some(W) {
+            continue;
+        }
+        match name.local {
+            "pPr" | "rPr" | "txbxContent" | "del" | "moveFrom" | "delInstrText" => continue,
+            "r" => {
+                let rs = t
+                    .child(n, Some(W), "rPr")?
+                    .and_then(|rpr| t.child(rpr, Some(W), "rStyle").ok().flatten())
+                    .and_then(|el| {
+                        t.attribute(el, Some(W), "val")
+                            .ok()
+                            .flatten()
+                            .map(|v| v.into_owned())
+                    })
+                    .or(rstyle);
+                let kids: Vec<NodeId> = t.elements(n)?.collect();
+                for k in kids.into_iter().rev() {
+                    stack.push((k, rs.clone()));
+                }
+                continue;
+            }
+            "fldChar" => {
+                match t.attribute(n, Some(W), "fldCharType")?.as_deref() {
+                    Some("begin") => in_code.push(true),
+                    Some("separate") => {
+                        if let Some(last) = in_code.last_mut() {
+                            *last = false;
+                        }
+                    }
+                    Some("end") => {
+                        in_code.pop();
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            "t" | "tab" | "noBreakHyphen" => {
+                if !in_code.contains(&true) {
+                    let s = match name.local {
+                        "t" => t.text_content(n)?,
+                        "tab" => "\t".into(),
+                        _ => "\u{2011}".into(),
+                    };
+                    text.push_str(&s);
+                    if let Some(rs) = &rstyle {
+                        char_runs.entry(rs.clone()).or_default().push_str(&s);
+                    }
+                }
+                continue;
+            }
+            _ => {
+                let kids: Vec<NodeId> = t.elements(n)?.collect();
+                for k in kids.into_iter().rev() {
+                    stack.push((k, rstyle.clone()));
+                }
+            }
+        }
+    }
+    Ok((text, char_runs))
+}
+
+/// Extra document context used by whole-document `update_all`.
+struct ExtraContext {
+    styles: Styles,
+    list_contexts: HashMap<NodeId, ComputedList>,
+    note_bookmarks: HashMap<String, String>,
+    body_paras: Vec<BodyParaInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumRefMode {
+    Plain,
+    Relative,
+    Full,
+}
+
+struct ParsedRef {
+    target: String,
+    num_mode: Option<NumRefMode>,
+    suppress_non_delim: bool,
+}
+
+fn parse_ref(w: &[String]) -> Option<ParsedRef> {
+    if !w.first().is_some_and(|k| k.eq_ignore_ascii_case("REF")) {
+        return None;
+    }
+    let target = w.get(1)?.to_lowercase();
+    let mut num_mode: Option<NumRefMode> = None;
+    let mut suppress_non_delim = false;
+    let mut i = 2;
+    while i < w.len() {
+        let sw = w[i].to_ascii_lowercase();
+        match sw.as_str() {
+            "\\h" => i += 1,
+            "\\n" => {
+                if num_mode.is_none() {
+                    num_mode = Some(NumRefMode::Plain);
+                }
+                i += 1;
+            }
+            "\\r" => {
+                if num_mode != Some(NumRefMode::Full) {
+                    num_mode = Some(NumRefMode::Relative);
+                }
+                i += 1;
+            }
+            "\\w" => {
+                num_mode = Some(NumRefMode::Full);
+                i += 1;
+            }
+            "\\t" => {
+                suppress_non_delim = true;
+                i += 1;
+            }
+            "\\*" => {
+                i += 2;
+            }
+            // Position-dependent (`\p`) or unsupported switches: leave untouched.
+            _ => return None,
+        }
+    }
+    Some(ParsedRef {
+        target,
+        num_mode,
+        suppress_non_delim,
+    })
+}
+
+fn parse_noteref(w: &[String]) -> Option<String> {
+    if !w.first().is_some_and(|k| k.eq_ignore_ascii_case("NOTEREF")) {
+        return None;
+    }
+    let target = w.get(1)?.to_lowercase();
+    let mut i = 2;
+    while i < w.len() {
+        let sw = w[i].to_ascii_lowercase();
+        match sw.as_str() {
+            "\\f" | "\\h" => i += 1,
+            "\\*" => i += 2,
+            _ => return None,
+        }
+    }
+    Some(target)
+}
+
+struct ParsedStyleRef {
+    style_arg: String,
+    bottom_up: bool,
+    num_mode: Option<NumRefMode>,
+    suppress_non_delim: bool,
+}
+
+fn parse_styleref(w: &[String]) -> Option<ParsedStyleRef> {
+    if !w
+        .first()
+        .is_some_and(|k| k.eq_ignore_ascii_case("STYLEREF"))
+    {
+        return None;
+    }
+    let style_arg = w.get(1)?.clone();
+    let mut bottom_up = false;
+    let mut num_mode: Option<NumRefMode> = None;
+    let mut suppress_non_delim = false;
+    let mut i = 2;
+    while i < w.len() {
+        let sw = w[i].to_ascii_lowercase();
+        match sw.as_str() {
+            "\\l" => {
+                bottom_up = true;
+                i += 1;
+            }
+            "\\n" => {
+                if num_mode.is_none() {
+                    num_mode = Some(NumRefMode::Plain);
+                }
+                i += 1;
+            }
+            "\\r" => {
+                if num_mode != Some(NumRefMode::Full) {
+                    num_mode = Some(NumRefMode::Relative);
+                }
+                i += 1;
+            }
+            "\\w" => {
+                num_mode = Some(NumRefMode::Full);
+                i += 1;
+            }
+            "\\t" => {
+                suppress_non_delim = true;
+                i += 1;
+            }
+            "\\*" => {
+                i += 2;
+            }
+            _ => return None,
+        }
+    }
+    Some(ParsedStyleRef {
+        style_arg,
+        bottom_up,
+        num_mode,
+        suppress_non_delim,
+    })
+}
+
+fn resolve_styleref_style<'a>(styles: &'a Styles, arg: &str) -> Option<&'a Style> {
+    if arg.len() == 1
+        && let Some(c) = arg.chars().next()
+        && ('1'..='9').contains(&c)
+    {
+        let heading = format!("Heading {c}");
+        return styles.find_of(StyleKind::Paragraph, &heading);
+    }
+    styles.find(arg)
+}
+
+fn format_para_num(
+    target_para: NodeId,
+    from_para: Option<NodeId>,
+    mode: NumRefMode,
+    suppress_non_delim: bool,
+    list_contexts: &HashMap<NodeId, ComputedList>,
+) -> String {
+    let raw = match list_contexts.get(&target_para) {
+        Some(cl) => match mode {
+            NumRefMode::Plain => cl.ref_plain(),
+            NumRefMode::Full => cl.ref_full(),
+            NumRefMode::Relative => {
+                let from_cl = from_para.and_then(|p| list_contexts.get(&p));
+                cl.ref_relative(from_cl)
+            }
+        },
+        None => "0".to_string(),
+    };
+    if suppress_non_delim {
+        suppress_non_delimiters(&raw)
+    } else {
+        raw
+    }
+}
+
+fn match_styleref_para<'a>(
+    para: &'a BodyParaInfo,
+    style: &Style,
+) -> Option<(&'a BodyParaInfo, &'a str)> {
+    if style.kind == StyleKind::Character {
+        para.char_runs.get(&style.id).map(|t| (para, t.as_str()))
+    } else if para.style_id.as_deref() == Some(style.id.as_str()) {
+        Some((para, para.text.as_str()))
+    } else {
+        None
+    }
+}
+
+fn resolve_styleref_in_body(
+    sr: &ParsedStyleRef,
+    from_para: Option<NodeId>,
+    w: &[String],
+    ctx: &ExtraContext,
+) -> Option<String> {
+    let style = resolve_styleref_style(&ctx.styles, &sr.style_arg)?;
+    let matched = if sr.bottom_up {
+        ctx.body_paras
+            .iter()
+            .rev()
+            .find_map(|p| match_styleref_para(p, style))
+    } else {
+        let from_idx = from_para
+            .and_then(|fp| ctx.body_paras.iter().position(|p| p.node == fp))
+            .unwrap_or(ctx.body_paras.len().saturating_sub(1));
+        ctx.body_paras[..=from_idx.min(ctx.body_paras.len().saturating_sub(1))]
+            .iter()
+            .rev()
+            .find_map(|p| match_styleref_para(p, style))
+            .or_else(|| {
+                ctx.body_paras
+                    .get(from_idx + 1..)
+                    .and_then(|tail| tail.iter().find_map(|p| match_styleref_para(p, style)))
+            })
+    }?;
+    let val = if let Some(mode) = sr.num_mode {
+        format_para_num(
+            matched.0.node,
+            from_para,
+            mode,
+            sr.suppress_non_delim,
+            &ctx.list_contexts,
+        )
+    } else {
+        matched.1.to_string()
+    };
+    Some(apply_text_format(val, w))
+}
+
+fn resolve_styleref_in_section(
+    sr: &ParsedStyleRef,
+    sec_range: (usize, usize),
+    w: &[String],
+    ctx: &ExtraContext,
+) -> Option<String> {
+    let style = resolve_styleref_style(&ctx.styles, &sr.style_arg)?;
+    let (first_blk, last_blk) = sec_range;
+    let in_sec = |p: &&BodyParaInfo| p.block_idx >= first_blk && p.block_idx <= last_blk;
+    let before_sec = |p: &&BodyParaInfo| p.block_idx < first_blk;
+    let after_sec = |p: &&BodyParaInfo| p.block_idx > last_blk;
+
+    let matched = if sr.bottom_up {
+        ctx.body_paras
+            .iter()
+            .rev()
+            .filter(in_sec)
+            .find_map(|p| match_styleref_para(p, style))
+            .or_else(|| {
+                ctx.body_paras
+                    .iter()
+                    .rev()
+                    .filter(before_sec)
+                    .find_map(|p| match_styleref_para(p, style))
+            })
+            .or_else(|| {
+                ctx.body_paras
+                    .iter()
+                    .rev()
+                    .filter(after_sec)
+                    .find_map(|p| match_styleref_para(p, style))
+            })
+    } else {
+        ctx.body_paras
+            .iter()
+            .filter(in_sec)
+            .find_map(|p| match_styleref_para(p, style))
+            .or_else(|| {
+                ctx.body_paras
+                    .iter()
+                    .rev()
+                    .filter(before_sec)
+                    .find_map(|p| match_styleref_para(p, style))
+            })
+            .or_else(|| {
+                ctx.body_paras
+                    .iter()
+                    .filter(after_sec)
+                    .find_map(|p| match_styleref_para(p, style))
+            })
+    }?;
+    let val = if let Some(mode) = sr.num_mode {
+        format_para_num(
+            matched.0.node,
+            None,
+            mode,
+            sr.suppress_non_delim,
+            &ctx.list_contexts,
+        )
+    } else {
+        matched.1.to_string()
+    };
+    Some(apply_text_format(val, w))
+}
+
+/// Recomputes every non-layout field result across the document: `SEQ`,
+/// `REF` (plain, `\h`, `\n`, `\r`, `\w`, `\t`, `\*`), `NOTEREF`, `STYLEREF`
+/// (in body, headers and footers), and `TOC` / Table of Figures entries.
+/// Returns how many distinct fields changed.
 pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
     let main = doc.main_part().to_string();
-    // Heading levels for `SEQ \s` restarts: the body's own paragraphs.
-    let levels: Vec<(NodeId, u8)> = {
+    let (levels, styles, list_contexts, header_footer_ranges, extra_note_parts, default_tab_twips) = {
         let v = doc.views()?;
-        v.blocks()
+        let levels: Vec<(NodeId, u8)> = v
+            .blocks()
             .iter()
             .filter_map(|b| match (b.kind, b.level) {
                 (BlockKind::Paragraph, Some(l)) => Some((b.node, l)),
                 _ => None,
             })
-            .collect()
+            .collect();
+        let styles = v.styles().clone();
+        let list_contexts = v.list_contexts().clone();
+        let block_index: HashMap<_, usize> = v.blocks().iter().map(|b| (b.id, b.index)).collect();
+        let last_block_idx = v.blocks().len().saturating_sub(1);
+        let mut hf_ranges: Vec<(String, (usize, usize))> = vec![];
+        let mut seen_hf: HashSet<String> = HashSet::new();
+        for sec in v.sections() {
+            let first = sec
+                .first_block
+                .and_then(|id| block_index.get(&id).copied())
+                .unwrap_or(0);
+            let last = sec
+                .last_block
+                .and_then(|id| block_index.get(&id).copied())
+                .unwrap_or(last_block_idx);
+            for hf in sec.headers.iter().chain(sec.footers.iter()) {
+                if seen_hf.insert(hf.part.to_ascii_lowercase()) {
+                    hf_ranges.push((hf.part.clone(), (first, last)));
+                }
+            }
+        }
+        let default_tab_twips = v
+            .sections()
+            .first()
+            .and_then(|s| s.text_width)
+            .map(super::xml::twips)
+            .unwrap_or(9026);
+        (
+            levels,
+            styles,
+            list_contexts,
+            hf_ranges,
+            vec!["footnotes", "endnotes"],
+            default_tab_twips,
+        )
     };
     let mut headings = HashMap::new();
     {
@@ -672,10 +1415,225 @@ pub(crate) fn update_all(doc: &mut Document) -> Result<usize, Error> {
             }
         }
     }
+    let note_bookmarks = collect_note_bookmarks(doc, &main)?;
+    let mut extra = ExtraContext {
+        styles,
+        list_contexts,
+        note_bookmarks,
+        body_paras: vec![],
+    };
+
+    // Phase A: body fixpoint (SEQ, REF, NOTEREF, STYLEREF in body).
     let empty = HashSet::new();
-    update_inner(doc, &main, &empty, &[], &[], true, &headings)
+    let mut total_changed = update_inner(
+        doc,
+        &main,
+        &empty,
+        &[],
+        &[],
+        true,
+        &headings,
+        Some(&mut extra),
+    )?;
+
+    // Phase C: TOC and Table of Figures/Tables. If any TOC changed, run a
+    // body stabilization pass so REF/STYLEREF targeting a bookmark around a
+    // TOC settles in the same update and a second update is a strict no-op.
+    let toc_changed = super::toc::update_tocs(
+        doc,
+        &main,
+        &extra.styles,
+        &extra.list_contexts,
+        default_tab_twips,
+    )?;
+    total_changed += toc_changed;
+    if toc_changed > 0 {
+        let stab = update_inner(
+            doc,
+            &main,
+            &empty,
+            &[],
+            &[],
+            true,
+            &headings,
+            Some(&mut extra),
+        )?;
+        total_changed += stab;
+        if stab > 0 {
+            total_changed += super::toc::update_tocs(
+                doc,
+                &main,
+                &extra.styles,
+                &extra.list_contexts,
+                default_tab_twips,
+            )?;
+        }
+    }
+
+    // Collect final bookmark texts, bookmark paragraphs, and body paragraphs
+    // for Phase B (headers/footers/notes).
+    if !header_footer_ranges.is_empty() || !extra_note_parts.is_empty() {
+        let (final_texts, final_bm_para) = {
+            let t = doc.xml(&main)?;
+            let Some(body) = t.child(t.root_element(), Some(W), "body")? else {
+                return Ok(total_changed);
+            };
+            extra.body_paras = scan_body_paragraphs(t, body, &extra.styles)?;
+            let collected = collect(
+                t,
+                body,
+                &HashSet::new(),
+                &empty,
+                &HashSet::new(),
+                true,
+                &headings,
+            )?;
+            let mut bm_texts: HashMap<String, String> = HashMap::new();
+            let mut open_marks: Vec<(String, String, usize)> = vec![];
+            for e in &collected.events {
+                match e {
+                    Event::Open(id, name) => open_marks.push((id.clone(), name.clone(), 0)),
+                    Event::Close(id) => {
+                        if let Some(k) = open_marks.iter().position(|(i, _, _)| i == id) {
+                            let (_, name, _) = open_marks.remove(k);
+                            bm_texts.entry(name.to_lowercase()).or_default();
+                        }
+                    }
+                    Event::ParaEnd => {
+                        for (_, _, breaks) in &mut open_marks {
+                            *breaks += 1;
+                        }
+                    }
+                    Event::Text(s, _, _) if !s.is_empty() => {
+                        for (_, name, breaks) in &mut open_marks {
+                            let entry = bm_texts.entry(name.to_lowercase()).or_default();
+                            if *breaks > 0 {
+                                for _ in 0..*breaks {
+                                    entry.push('\n');
+                                }
+                                *breaks = 0;
+                            }
+                            entry.push_str(s);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (bm_texts, collected.bookmark_para)
+        };
+
+        // Headers and footers: STYLEREF (section-scoped), REF, NOTEREF.
+        for (part, sec_range) in &header_footer_ranges {
+            total_changed += update_story_part(
+                doc,
+                part,
+                Some(*sec_range),
+                &final_texts,
+                &final_bm_para,
+                &extra,
+            )?;
+        }
+
+        // Footnotes and endnotes parts: REF, NOTEREF, STYLEREF.
+        let note_parts: Vec<String> = doc
+            .relationships(&main)?
+            .into_iter()
+            .filter(|r| {
+                r.kind
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|k| extra_note_parts.contains(&k))
+            })
+            .filter_map(|r| r.part)
+            .collect();
+        for part in note_parts {
+            total_changed +=
+                update_story_part(doc, &part, None, &final_texts, &final_bm_para, &extra)?;
+        }
+    }
+
+    Ok(total_changed)
 }
 
+/// Updates `STYLEREF`, `REF`, and `NOTEREF` fields inside a non-body story
+/// part (header, footer, footnotes, endnotes). Touches nothing when no field
+/// changes so untouched parts stay byte-identical.
+fn update_story_part(
+    doc: &mut Document,
+    part: &str,
+    sec_range: Option<(usize, usize)>,
+    body_texts: &HashMap<String, String>,
+    body_bm_para: &HashMap<String, NodeId>,
+    extra: &ExtraContext,
+) -> Result<usize, Error> {
+    let t = doc.xml(part)?;
+    let root = t.root_element();
+    let empty_nodes = HashSet::new();
+    let empty_labels = HashSet::new();
+    let empty_headings = HashMap::new();
+    let collected = collect(
+        t,
+        root,
+        &empty_nodes,
+        &empty_labels,
+        &empty_nodes,
+        true,
+        &empty_headings,
+    )?;
+    if collected.fields.is_empty() {
+        return Ok(0);
+    }
+    let mut writes: Vec<(usize, String)> = vec![];
+    for (i, f) in collected.fields.iter().enumerate() {
+        if f.in_code {
+            continue;
+        }
+        let w = words(&f.code);
+        let new_val = if let Some(sr) = parse_styleref(&w) {
+            if let Some(range) = sec_range {
+                resolve_styleref_in_section(&sr, range, &w, extra)
+            } else {
+                resolve_styleref_in_body(&sr, None, &w, extra)
+            }
+        } else if let Some(nr_target) = parse_noteref(&w) {
+            extra
+                .note_bookmarks
+                .get(&nr_target)
+                .map(|v| apply_text_format(v.clone(), &w))
+        } else if let Some(pr) = parse_ref(&w) {
+            if let Some(mode) = pr.num_mode {
+                body_bm_para.get(&pr.target).map(|&target_p| {
+                    let s = format_para_num(
+                        target_p,
+                        None,
+                        mode,
+                        pr.suppress_non_delim,
+                        &extra.list_contexts,
+                    );
+                    apply_text_format(s, &w)
+                })
+            } else {
+                body_texts
+                    .get(&pr.target)
+                    .map(|v| apply_text_format(v.clone(), &w))
+            }
+        } else {
+            None
+        };
+        if let Some(v) = new_val
+            && v != f.old
+        {
+            writes.push((i, v));
+        }
+    }
+    if writes.is_empty() {
+        return Ok(0);
+    }
+    let (changed, _) = apply_field_writes(t, &collected.fields, writes)?;
+    Ok(changed)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn update_inner(
     doc: &mut Document,
     main: &str,
@@ -684,6 +1642,7 @@ fn update_inner(
     deleted: &[NodeId],
     all: bool,
     headings: &HashMap<NodeId, u8>,
+    mut extra: Option<&mut ExtraContext>,
 ) -> Result<usize, Error> {
     let inserted: HashSet<NodeId> = nodes.iter().flatten().copied().collect();
     // Label bookmarks always start with `_ref` (matched by prefix in
@@ -696,7 +1655,16 @@ fn update_inner(
             return Ok(0);
         }
         let markers: HashSet<NodeId> = deleted.iter().copied().collect();
-        let ((changed, _), _) = update_once(doc, main, labels, &inserted, &markers, all, headings)?;
+        let ((changed, _), _) = update_once(
+            doc,
+            main,
+            labels,
+            &inserted,
+            &markers,
+            all,
+            headings,
+            extra.as_deref_mut(),
+        )?;
         return Ok(changed);
     }
     // Whole-document fixpoint: repeat until a pass writes nothing, so
@@ -707,8 +1675,16 @@ fn update_inner(
     let mut total: HashSet<usize> = HashSet::new();
     let mut pass = 0u64;
     loop {
-        let ((_, written), nfields) =
-            update_once(doc, main, labels, &inserted, &markers, all, headings)?;
+        let ((_, written), nfields) = update_once(
+            doc,
+            main,
+            labels,
+            &inserted,
+            &markers,
+            all,
+            headings,
+            extra.as_deref_mut(),
+        )?;
         if written.is_empty() {
             break;
         }
@@ -785,7 +1761,7 @@ pub(crate) fn copy_element(t: &mut Tree, src: NodeId) -> Result<NodeId, Error> {
 /// marker keeps its look. Returns `None` when the marker left the tree,
 /// in which case the caller leaves a missing result unwritten rather
 /// than guessing a run.
-fn split_at_end(t: &mut Tree, mark: NodeId) -> Result<Option<NodeId>, Error> {
+pub(super) fn split_at_end(t: &mut Tree, mark: NodeId) -> Result<Option<NodeId>, Error> {
     let Some(run) = t.parent(mark)? else {
         return Ok(None);
     };
@@ -823,13 +1799,18 @@ fn update_once(
     markers: &HashSet<NodeId>,
     all: bool,
     headings: &HashMap<NodeId, u8>,
+    mut extra: Option<&mut ExtraContext>,
 ) -> Result<((usize, Vec<usize>), usize), Error> {
     let budget = doc.limits().max_total_size;
     let t = doc.xml(main)?;
     let Some(body) = t.child(t.root_element(), Some(W), "body")? else {
         return Ok(((0, vec![]), 0));
     };
-    let (fields, events) = collect(t, body, inserted, labels, markers, all, headings)?;
+    let Collected {
+        fields,
+        events,
+        bookmark_para,
+    } = collect(t, body, inserted, labels, markers, all, headings)?;
     // Numbers of SEQ fields, tracked per sequence and restart level: each
     // field's own `\s` level governs it, so mixed levels under one name
     // count independently.
@@ -899,7 +1880,7 @@ fn update_once(
     }
     // Label texts, before and after.
     let mut texts: HashMap<String, (String, String)> = HashMap::new();
-    let mut open_marks: Vec<(String, String)> = vec![];
+    let mut open_marks: Vec<(String, String, usize)> = vec![];
     let mut used = 0u64;
     // SEQ fields whose new number is already projected in place at
     // their first retained text (see below).
@@ -908,10 +1889,10 @@ fn update_once(
     for e in &events {
         crate::cost::tick(1);
         match e {
-            Event::Open(id, name) => open_marks.push((id.clone(), name.clone())),
+            Event::Open(id, name) => open_marks.push((id.clone(), name.clone(), 0)),
             Event::Close(id) => {
-                if let Some(k) = open_marks.iter().position(|(i, _)| i == id) {
-                    let (_, name) = open_marks.remove(k);
+                if let Some(k) = open_marks.iter().position(|(i, _, _)| i == id) {
+                    let (_, name, _) = open_marks.remove(k);
                     if all {
                         // Even an empty bookmark resolves, so a REF to
                         // it can have a stale result cleared. The entry
@@ -919,6 +1900,11 @@ fn update_once(
                         // does not copy an empty cache first.
                         texts.entry(name.to_lowercase()).or_default();
                     }
+                }
+            }
+            Event::ParaEnd => {
+                for (_, _, breaks) in &mut open_marks {
+                    *breaks += 1;
                 }
             }
             Event::Text(s, field, first) => {
@@ -940,8 +1926,19 @@ fn update_once(
                 {
                     emit = new[*f].clone();
                 }
-                for (_, name) in &open_marks {
+                let has_new = emit.is_some()
+                    || (!s.is_empty()
+                        && !field.is_some_and(|f| fields[f].after && new[f].is_some()));
+                for (_, name, breaks) in &mut open_marks {
                     let e = texts.entry(name.to_lowercase()).or_default();
+                    if *breaks > 0 && (!s.is_empty() || has_new) {
+                        for _ in 0..*breaks {
+                            e.0.push('\n');
+                            e.1.push('\n');
+                        }
+                        used += (2 * *breaks) as u64;
+                        *breaks = 0;
+                    }
                     e.0.push_str(s);
                     let mut added = s.len();
                     if let Some(v) = &emit {
@@ -964,8 +1961,17 @@ fn update_once(
                     if fields[*f].in_code || fields[*f].texts.is_empty() {
                         // No retained result text: contribute the number
                         // where the end marker is.
-                        for (_, name) in &open_marks {
-                            texts.entry(name.to_lowercase()).or_default().1.push_str(&v);
+                        for (_, name, breaks) in &mut open_marks {
+                            let e = texts.entry(name.to_lowercase()).or_default();
+                            if *breaks > 0 && !v.is_empty() {
+                                for _ in 0..*breaks {
+                                    e.0.push('\n');
+                                    e.1.push('\n');
+                                }
+                                used += (2 * *breaks) as u64;
+                                *breaks = 0;
+                            }
+                            e.1.push_str(&v);
                             used += v.len() as u64;
                         }
                     } else {
@@ -990,20 +1996,74 @@ fn update_once(
             });
         }
     }
-    // Bare, resolvable cross-references and their targets. In the
-    // whole-document pass only a bare `REF <bookmark>` is rewritten.
-    let mut refs: Vec<(usize, String)> = vec![];
+    // Resolvable cross-references (plain text `REF`, with optional `\h` and
+    // `\*` switches) and their targets. Paragraph-number `REF`s (`\n`, `\r`,
+    // `\w`), `NOTEREF`s, and `STYLEREF`s are collected alongside for `all`.
+    let mut refs: Vec<(usize, String, Vec<String>)> = vec![];
+    let mut extra_writes: Vec<(usize, String)> = vec![];
+    let has_styleref = all
+        && extra.is_some()
+        && fields.iter().any(|f| {
+            !f.in_code
+                && words(&f.code)
+                    .first()
+                    .is_some_and(|k| k.eq_ignore_ascii_case("STYLEREF"))
+        });
+    if has_styleref && let Some(ex) = extra.as_deref_mut() {
+        ex.body_paras = scan_body_paragraphs(t, body, &ex.styles)?;
+    }
     for (i, f) in fields.iter().enumerate() {
         crate::cost::tick(1);
-        let w = words(&f.code);
-        if f.in_code || !w.first().is_some_and(|k| k.eq_ignore_ascii_case("REF")) {
+        if f.in_code {
             continue;
         }
-        if all {
-            if w.len() != 2 {
+        let w = words(&f.code);
+        if all && let Some(ex) = extra.as_deref() {
+            if let Some(nr_target) = parse_noteref(&w) {
+                if let Some(val) = ex.note_bookmarks.get(&nr_target) {
+                    let formatted = apply_text_format(val.clone(), &w);
+                    if formatted != f.old {
+                        extra_writes.push((i, formatted));
+                    }
+                }
                 continue;
             }
-        } else if w.iter().skip(2).any(|x| {
+            if let Some(sr) = parse_styleref(&w) {
+                if let Some(val) = resolve_styleref_in_body(&sr, f.para, &w, ex)
+                    && val != f.old
+                {
+                    extra_writes.push((i, val));
+                }
+                continue;
+            }
+            if let Some(pr) = parse_ref(&w) {
+                if let Some(mode) = pr.num_mode {
+                    if let Some(&target_p) = bookmark_para.get(&pr.target) {
+                        let s = format_para_num(
+                            target_p,
+                            f.para,
+                            mode,
+                            pr.suppress_non_delim,
+                            &ex.list_contexts,
+                        );
+                        let formatted = apply_text_format(s, &w);
+                        if formatted != f.old {
+                            extra_writes.push((i, formatted));
+                        }
+                    }
+                    continue;
+                }
+                if texts.contains_key(&pr.target) {
+                    refs.push((i, pr.target, w));
+                }
+                continue;
+            }
+            continue;
+        }
+        if !w.first().is_some_and(|k| k.eq_ignore_ascii_case("REF")) {
+            continue;
+        }
+        if w.iter().skip(2).any(|x| {
             matches!(
                 x.to_ascii_lowercase().as_str(),
                 "\\r" | "\\n" | "\\w" | "\\p" | "\\d" | "\\t"
@@ -1017,7 +2077,7 @@ fn update_once(
         if !texts.contains_key(&target) {
             continue;
         }
-        refs.push((i, target));
+        refs.push((i, target, w));
     }
     // Dependency cycles (a REF whose target holds another REF back to
     // it, directly or through others, including itself) never settle:
@@ -1059,9 +2119,9 @@ fn update_once(
             Ref(usize),
             Mark(usize),
         }
-        let in_refs: HashSet<usize> = refs.iter().map(|(i, _)| *i).collect();
+        let in_refs: HashSet<usize> = refs.iter().map(|(i, _, _)| *i).collect();
         let mut enclosed: Vec<(usize, &HashSet<String>)> = vec![];
-        for (i, _) in &refs {
+        for (i, _, _) in &refs {
             let f = &fields[*i];
             if f.texts.is_empty() {
                 // No retained text: the write goes to the end marker.
@@ -1102,14 +2162,14 @@ fn update_once(
                 link(GNode::Mark(midx), GNode::Ref(j), &mut adj, &mut radj);
             }
         }
-        for (i, t) in &refs {
+        for (i, t, _) in &refs {
             let midx = intern(t, &mut mark_names, &mut mark_idx);
             link(GNode::Ref(*i), GNode::Mark(midx), &mut adj, &mut radj);
         }
         // Finish order on the graph.
         let mut visited: HashSet<GNode> = HashSet::new();
         let mut order: Vec<GNode> = vec![];
-        let mut all_nodes: Vec<GNode> = refs.iter().map(|(i, _)| GNode::Ref(*i)).collect();
+        let mut all_nodes: Vec<GNode> = refs.iter().map(|(i, _, _)| GNode::Ref(*i)).collect();
         for m in 0..mark_names.len() {
             all_nodes.push(GNode::Mark(m));
         }
@@ -1174,8 +2234,6 @@ fn update_once(
     } else {
         HashSet::new()
     };
-    let mut changed = 0;
-    let mut written: Vec<usize> = vec![];
     let mut writes: Vec<(usize, String)> = vec![];
     // SEQ fields number above; their writes come first, as before.
     for (i, f) in fields.iter().enumerate() {
@@ -1186,7 +2244,7 @@ fn update_once(
             writes.push((i, v.clone()));
         }
     }
-    for (i, target) in &refs {
+    for (i, target, w) in &refs {
         if frozen.contains(i) {
             continue;
         }
@@ -1194,10 +2252,27 @@ fn update_once(
         let Some((old, now)) = texts.get(target) else {
             continue;
         };
-        if (f.inside || old != now || all) && *now != f.old {
-            writes.push((*i, now.clone()));
+        let formatted = if all {
+            apply_text_format(now.clone(), w)
+        } else {
+            now.clone()
+        };
+        if (f.inside || old != now || all) && formatted != f.old {
+            writes.push((*i, formatted));
         }
     }
+    writes.extend(extra_writes);
+    let (changed, written) = apply_field_writes(t, &fields, writes)?;
+    Ok(((changed, written), fields.len()))
+}
+
+fn apply_field_writes(
+    t: &mut Tree,
+    fields: &[Field],
+    writes: Vec<(usize, String)>,
+) -> Result<(usize, Vec<usize>), Error> {
+    let mut changed = 0;
+    let mut written: Vec<usize> = vec![];
     for (i, v) in writes {
         let f = &fields[i];
         if f.in_code && f.texts.is_empty() && f.seps.is_empty() {
@@ -1215,10 +2290,11 @@ fn update_once(
                 for s in &f.seps {
                     t.detach(*s)?;
                 }
-                // Text up to the first tab or line break goes into the
-                // first w:t; the rest follows it in the same run, with tabs
-                // and breaks as Word writes them.
-                let cut = v.find(['\t', '\n']).unwrap_or(v.len());
+                // Text up to the first tab, line break or non-breaking hyphen
+                // goes into the first w:t; the rest follows it in the same
+                // run, with tabs, breaks and non-breaking hyphens as Word
+                // writes them.
+                let cut = v.find(['\t', '\n', '\u{2011}']).unwrap_or(v.len());
                 let (head, tail) = v.split_at(cut);
                 t.set_text(*first, head)?;
                 let mut at = *first;
@@ -1270,7 +2346,7 @@ fn update_once(
             }
         }
     }
-    Ok(((changed, written), fields.len()))
+    Ok((changed, written))
 }
 
 #[cfg(test)]

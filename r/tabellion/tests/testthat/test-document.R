@@ -2,7 +2,7 @@ test_that("a document opens, reads and saves unchanged byte for byte", {
   doc <- open_docx(template())
   expect_s3_class(doc, "tabellion_doc")
   blocks <- docx_blocks(doc)
-  expect_named(blocks, c("id", "kind", "style", "style_name", "level", "text"))
+  expect_named(blocks, c("id", "kind", "style", "style_name", "level", "list", "text"))
   expect_equal(blocks$text[blocks$kind == "paragraph"][1], "Breeding bird survey")
   out <- tempfile(fileext = ".docx")
   save_docx(doc, out)

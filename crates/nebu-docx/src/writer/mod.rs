@@ -26,6 +26,7 @@ pub mod revise;
 mod roles;
 mod session;
 mod tables;
+mod toc;
 mod xml;
 
 use std::path::PathBuf;
@@ -223,11 +224,13 @@ impl Document {
         session::run(self, items, opts)
     }
 
-    /// Recomputes every `SEQ` and bare `REF` result in the body and
-    /// returns how many distinct fields changed. Fields Word alone can
-    /// compute (page numbers, dates, external includes) and `REF`s with
-    /// switches keep their results. `SEQ` sequences that restart at a
-    /// heading level start again after each heading of that level.
+    /// Recomputes every non-layout field result in the document (`SEQ`,
+    /// `REF` including `\h`/`\n`/`\r`/`\w`, `NOTEREF`, `STYLEREF` in body,
+    /// headers and footers, and `TOC` / Table of Figures entries) and
+    /// returns how many distinct fields changed. Layout-dependent fields
+    /// (`PAGE`, `NUMPAGES`, `PAGEREF`, `SECTIONPAGES`, `DATE`/`TIME`,
+    /// `INCLUDETEXT`, `INCLUDEPICTURE`) keep their results. When nothing
+    /// changes, nothing is written and every part stays byte-identical.
     pub fn update_fields(&mut self) -> Result<usize, Error> {
         let backup = self.snapshot();
         match fields::update_all(self) {

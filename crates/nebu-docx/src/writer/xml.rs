@@ -44,18 +44,23 @@ pub(crate) fn t(s: &str) -> String {
     }
 }
 
-/// The inner content of a run for text with tabs and line breaks.
+/// The inner content of a run for text with tabs, line breaks and
+/// non-breaking hyphens.
 pub(crate) fn run_text(s: &str) -> String {
     let mut out = String::new();
     let mut part = String::new();
     for c in s.chars() {
         match c {
-            '\t' | '\n' => {
+            '\t' | '\n' | '\u{2011}' => {
                 if !part.is_empty() {
                     out.push_str(&t(&part));
                     part.clear();
                 }
-                out.push_str(if c == '\t' { "<w:tab/>" } else { "<w:br/>" });
+                out.push_str(match c {
+                    '\t' => "<w:tab/>",
+                    '\n' => "<w:br/>",
+                    _ => "<w:noBreakHyphen/>",
+                });
             }
             _ => part.push(c),
         }
