@@ -124,6 +124,12 @@ pub enum Block {
         /// `wps` and `mc` are bound; the XML may bind others itself.
         xml: String,
     },
+    /// A reference to a block in a source document to copy byte-for-byte,
+    /// such as a content control or text box emitted as `#keep("p:...")`.
+    Keep {
+        /// The block id (`p:HEX`, `t:HEX`, or `#INDEX`).
+        id: String,
+    },
 }
 
 /// A list: items, each with its text and an optional list inside it.
@@ -143,6 +149,29 @@ pub struct ListItem {
     /// A list one level deeper, after the item's text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Box<List>>,
+    /// Additional child lists one level deeper (for example, when a nested list
+    /// switches between bulleted and numbered under the same parent item).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_lists: Vec<List>,
+}
+
+impl ListItem {
+    /// Iterates over all direct child lists of this item in document order.
+    pub fn sub_lists(&self) -> impl Iterator<Item = &List> {
+        self.list
+            .as_deref()
+            .into_iter()
+            .chain(self.extra_lists.iter())
+    }
+
+    /// Attaches a child list one level deeper under this item.
+    pub fn push_sub_list(&mut self, sub: List) {
+        if self.list.is_none() {
+            self.list = Some(Box::new(sub));
+        } else {
+            self.extra_lists.push(sub);
+        }
+    }
 }
 
 /// Horizontal alignment.

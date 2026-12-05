@@ -246,13 +246,13 @@ fn has_fields_or_labels(blocks: &[Block]) -> bool {
                 while let Some(list) = lstack.pop() {
                     for it in &list.items {
                         inl.extend(it.content.iter());
-                        if let Some(sub) = &it.list {
+                        for sub in it.sub_lists() {
                             lstack.push(sub);
                         }
                     }
                 }
             }
-            Block::Raw { .. } => return true,
+            Block::Raw { .. } | Block::Keep { .. } => return true,
             Block::PageBreak | Block::Image { .. } => {}
         }
         while let Some(i) = inl.pop() {

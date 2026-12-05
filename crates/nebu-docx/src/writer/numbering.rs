@@ -121,7 +121,7 @@ fn depth_of(l: &List) -> usize {
     while let Some((l, d)) = stack.pop() {
         max = max.max(d);
         for it in &l.items {
-            if let Some(sub) = &it.list {
+            for sub in it.sub_lists() {
                 stack.push((sub, d + 1));
             }
         }
@@ -406,16 +406,28 @@ impl Session<'_, '_> {
                 path: f.path.clone(),
                 ..f
             });
-            if let Some(sub) = &item.list {
+            let child_lists: Vec<(&List, String)> = item
+                .list
+                .as_deref()
+                .map(|sub| (sub, format!("{ip}.list.items")))
+                .into_iter()
+                .chain(
+                    item.extra_lists
+                        .iter()
+                        .enumerate()
+                        .map(|(ei, sub)| (sub, format!("{ip}.extra_lists[{ei}].items"))),
+                )
+                .collect();
+            for (sub, sub_path) in child_lists.into_iter().rev() {
                 let depth = f.depth + 1;
-                let (plan, num) = if sub.ordered == f.list.ordered {
+                let (plan, sub_num) = if sub.ordered == f.list.ordered {
                     match &plans[f.plan] {
-                        Plan::Shared { .. } => (f.plan, Some(num)),
+                        Plan::Shared { .. } => (f.plan, Some(num.clone())),
                         Plan::PerLevel(_) => (f.plan, None),
                     }
                 } else {
                     let p = self.plan(doc, sub.ordered, depth + depth_of(sub))?;
-                    let num = match &p {
+                    let sub_num = match &p {
                         Plan::Shared { def, .. } => {
                             let def = def.clone();
                             Some(self.instance(doc, &def, depth, sub.ordered)?)
@@ -423,15 +435,15 @@ impl Session<'_, '_> {
                         Plan::PerLevel(_) => None,
                     };
                     plans.push(p);
-                    (plans.len() - 1, num)
+                    (plans.len() - 1, sub_num)
                 };
                 stack.push(Frame {
                     list: sub,
                     depth,
                     next: 0,
-                    path: format!("{ip}.list.items"),
+                    path: sub_path,
                     plan,
-                    num,
+                    num: sub_num,
                 });
             }
         }

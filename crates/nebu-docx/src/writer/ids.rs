@@ -20,6 +20,7 @@ pub(crate) struct Ids {
     state: u64,
     next_bookmark: u64,
     next_drawing: u64,
+    used_drawing: HashSet<u64>,
     next_revision: u64,
     used_revision: HashSet<u64>,
     recording: bool,
@@ -40,6 +41,7 @@ impl Ids {
         let mut para = HashSet::new();
         let mut bookmark = 0u64;
         let mut drawing = 0u64;
+        let mut used_drawing = HashSet::new();
         let mut revision = 0u64;
         let mut used_revision = HashSet::new();
         for p in parts {
@@ -49,6 +51,7 @@ impl Ids {
                 &mut para,
                 &mut bookmark,
                 &mut drawing,
+                &mut used_drawing,
                 &mut revision,
                 &mut used_revision,
             )?;
@@ -58,6 +61,7 @@ impl Ids {
             state: seed | 1,
             next_bookmark: bookmark,
             next_drawing: drawing,
+            used_drawing,
             next_revision: revision,
             used_revision,
             recording: false,
@@ -117,6 +121,33 @@ impl Ids {
         }
     }
 
+    /// Reserves an existing paragraph id if not already used. Returns `true`
+    /// if the id was free and is now reserved, `false` on collision.
+    pub fn reserve_para(&mut self, val: u32) -> bool {
+        if val != 0 && self.para.insert(val) {
+            if self.recording {
+                self.added_para.push(val);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Reserves an existing revision id if not already used. Returns `true`
+    /// if the id was free and is now reserved, `false` on collision.
+    pub fn reserve_revision(&mut self, val: u64) -> bool {
+        if self.used_revision.insert(val) {
+            self.next_revision = self.next_revision.max(val);
+            if self.recording {
+                self.added_revision.push(val);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
     /// A bookmark id no part uses.
     pub fn bookmark(&mut self) -> u64 {
         self.next_bookmark += 1;
@@ -125,8 +156,23 @@ impl Ids {
 
     /// A drawing id (`wp:docPr/@id`) no part uses.
     pub fn drawing(&mut self) -> u64 {
-        self.next_drawing += 1;
-        self.next_drawing
+        loop {
+            self.next_drawing = self.next_drawing.wrapping_add(1);
+            if self.next_drawing != 0 && self.used_drawing.insert(self.next_drawing) {
+                return self.next_drawing;
+            }
+        }
+    }
+
+    /// Reserves an existing drawing id if not already used. Returns `true`
+    /// if the id was free and is now reserved, `false` on collision.
+    pub fn reserve_drawing(&mut self, val: u64) -> bool {
+        if val != 0 && self.used_drawing.insert(val) {
+            self.next_drawing = self.next_drawing.max(val);
+            true
+        } else {
+            false
+        }
     }
 
     /// A revision id (`w:ins/@w:id`) no part uses. Wraps past `u64::MAX`
@@ -152,6 +198,7 @@ fn scan(
     para: &mut HashSet<u32>,
     bookmark: &mut u64,
     drawing: &mut u64,
+    used_drawing: &mut HashSet<u64>,
     revision: &mut u64,
     used_revision: &mut HashSet<u64>,
 ) -> Result<(), Error> {
@@ -165,11 +212,12 @@ fn scan(
             }
             continue;
         }
-        if name.namespace == Some(WP) && name.local == "docPr" {
+        if (name.namespace == Some(WP) && name.local == "docPr") || name.local == "cNvPr" {
             if let Some(v) = t.attribute(n, None, "id")?
                 && let Ok(v) = v.trim().parse::<u64>()
             {
                 *drawing = (*drawing).max(v);
+                used_drawing.insert(v);
             }
             continue;
         }
@@ -259,6 +307,7 @@ mod tests {
         let mut para = HashSet::new();
         let mut bookmark = 0;
         let mut drawing = 0;
+        let mut used_drawing = HashSet::new();
         let mut revision = 0;
         let mut used = HashSet::new();
         scan(
@@ -266,6 +315,7 @@ mod tests {
             &mut para,
             &mut bookmark,
             &mut drawing,
+            &mut used_drawing,
             &mut revision,
             &mut used,
         )
@@ -286,6 +336,7 @@ mod tests {
         let mut para = HashSet::new();
         let mut bookmark = 0;
         let mut drawing = 0;
+        let mut used_drawing = HashSet::new();
         let mut revision = 0;
         let mut used = HashSet::new();
         scan(
@@ -293,6 +344,7 @@ mod tests {
             &mut para,
             &mut bookmark,
             &mut drawing,
+            &mut used_drawing,
             &mut revision,
             &mut used,
         )
@@ -370,6 +422,7 @@ mod tests {
         let mut para = HashSet::new();
         let mut bookmark = 0;
         let mut drawing = 0;
+        let mut used_drawing = HashSet::new();
         let mut revision = 0;
         let mut used = HashSet::new();
         scan(
@@ -377,6 +430,7 @@ mod tests {
             &mut para,
             &mut bookmark,
             &mut drawing,
+            &mut used_drawing,
             &mut revision,
             &mut used,
         )
@@ -392,6 +446,7 @@ mod tests {
             state: 1,
             next_bookmark: 0,
             next_drawing: 0,
+            used_drawing: HashSet::new(),
             next_revision: u64::MAX,
             used_revision: [u64::MAX, 0, 1].into_iter().collect(),
             recording: false,

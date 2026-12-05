@@ -112,6 +112,11 @@ fn list(b: &mut Bytes<'_>, depth: u8) -> List {
             .map(|_| ListItem {
                 content: inlines(b, depth),
                 list: (depth < 10 && b.below(3) == 0).then(|| Box::new(list(b, depth + 1))),
+                extra_lists: if depth < 10 && b.below(4) == 0 {
+                    vec![list(b, depth + 1)]
+                } else {
+                    Vec::new()
+                },
             })
             .collect(),
     }

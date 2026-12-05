@@ -28,6 +28,7 @@
 
 mod archive;
 pub mod content;
+pub mod convert;
 mod cost;
 mod document;
 pub mod ops;

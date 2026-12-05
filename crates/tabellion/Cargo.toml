@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 nebu-docx.workspace = true
 tabellion-typst.workspace = true
+cap-std = "4.0.3"
 clap.workspace = true
 csv.workspace = true
 serde.workspace = true

@@ -571,6 +571,13 @@ impl Tree {
         }
     }
 
+    /// Serializes a single node and its subtree as self-contained XML with
+    /// any namespace declarations it needs.
+    pub(crate) fn serialize_node(&self, id: NodeId) -> Result<String, Error> {
+        let ix = self.ix(id)?;
+        Ok(write::write_subtree(self, ix))
+    }
+
     /// Writes the tree. A tree that nobody changed gives back exactly the
     /// bytes it was parsed from.
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -1006,6 +1013,69 @@ impl Tree {
         });
         self.touch(i, CHANGED);
         Ok(true)
+    }
+
+    /// Declares a namespace binding `xmlns:<prefix>="<uri>"` on `id` if not
+    /// already bound in scope, returning the prefix bound to `uri`.
+    pub(crate) fn declare_namespace(
+        &mut self,
+        id: NodeId,
+        preferred_prefix: &str,
+        uri: &str,
+    ) -> Result<String, Error> {
+        let i = self.ix(id)?;
+        if !matches!(self.n(i).data, Data::Element(_)) {
+            return Err(Error::Edit("only elements can declare namespaces".into()));
+        }
+        if preferred_prefix.is_empty()
+            || !chars::is_ncname(preferred_prefix)
+            || preferred_prefix == "xmlns"
+            || preferred_prefix == "xml"
+            || uri.is_empty()
+            || uri == XMLNS_NS
+            || chars::check_chars(uri).is_err()
+        {
+            return Err(Error::Edit(format!(
+                "cannot declare prefix {preferred_prefix:?} for {uri:?}"
+            )));
+        }
+        if self.namespace_of_prefix(id, preferred_prefix)? == Some(uri) {
+            return Ok(preferred_prefix.to_string());
+        }
+        let mut chosen = preferred_prefix.to_string();
+        let mut k = 1u32;
+        while let Some(existing) = self.namespace_of_prefix(id, &chosen)? {
+            if existing == uri {
+                return Ok(chosen);
+            }
+            chosen = format!("{preferred_prefix}{k}");
+            k += 1;
+        }
+        self.record_data(i);
+        self.attrs_mut(i)?;
+        let uri_id = self.intern_uri(uri);
+        let attr_name = self.intern_name("xmlns", &chosen, Some(XMLNS_URI));
+        let parent_scope = match &self.n(i).data {
+            Data::Element(e) => e.scope,
+            _ => None,
+        };
+        let new_scope = self.push_scope(Scope::new(
+            parent_scope,
+            vec![(chosen.as_str().into(), Some(uri_id))],
+        ));
+        let Data::Element(e) = &mut self.nodes[i as usize].data else {
+            return Err(Error::Edit("only elements can declare namespaces".into()));
+        };
+        let attrs = e.attrs.get_or_insert_with(Vec::new);
+        attrs.push(Attr {
+            name: attr_name,
+            value: AttrValue::Owned(uri.into()),
+            raw: None,
+            quote: b'"',
+        });
+        e.scope = Some(new_scope);
+        self.touch(i, CHANGED);
+        Ok(chosen)
     }
 
     /// Renames an element, for example `w:t` to `w:delText`. Attributes and
