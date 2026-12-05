@@ -382,8 +382,27 @@ impl Reader<'_> {
                 }
                 None => None,
             };
+            let extra_lists = match io.get("extra_lists") {
+                Some((el, elp)) => {
+                    let mut extras = Vec::new();
+                    for (ei, entry) in array(el, &elp)?.iter().enumerate() {
+                        let ep = elp.at(ei);
+                        let d = self.deeper(depth, &ep)?;
+                        let mut lo = Obj::new(entry, &ep)?;
+                        let sub = self.list_body(&mut lo, d)?;
+                        lo.done()?;
+                        extras.push(sub);
+                    }
+                    extras
+                }
+                None => Vec::new(),
+            };
             io.done()?;
-            out.push(ListItem { content, list });
+            out.push(ListItem {
+                content,
+                list,
+                extra_lists,
+            });
         }
         Ok(List {
             ordered,

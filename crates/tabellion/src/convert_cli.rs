@@ -356,6 +356,13 @@ fn resolve_block_images(
                         **sub = updated;
                     }
                 }
+                for sub in &mut item.extra_lists {
+                    let mut sub_blk = Block::List(sub.clone());
+                    resolve_block_images(&mut sub_blk, base_dir, dir, max_file_bytes)?;
+                    if let Block::List(updated) = sub_blk {
+                        *sub = updated;
+                    }
+                }
             }
         }
         Block::Table(table) => {

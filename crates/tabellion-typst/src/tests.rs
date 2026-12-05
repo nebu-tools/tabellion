@@ -343,3 +343,69 @@ fn files_read_next_to_the_source() {
     let err = convert(&Input::file(dir.path().join("bad.typ")).unwrap()).unwrap_err();
     assert_eq!(err.to_string(), "bad.typ:3:2: `grid` has no Word form");
 }
+
+#[test]
+fn r2_p2_9_styled_marker_never_leaks_past_heading_or_empty_body() {
+    let got_heading = blocks(
+        r#"#styled("Title", kind: "title")[= Title]
+
+Plain"#,
+    );
+    assert_eq!(got_heading.len(), 2, "{got_heading:#?}");
+    assert!(matches!(&got_heading[0], Block::Heading { level: 1, .. }));
+    assert!(matches!(
+        &got_heading[1],
+        Block::Paragraph { style: None, .. }
+    ));
+
+    let got_empty = blocks(
+        r#"#styled("Title")[]
+
+Plain"#,
+    );
+    assert_eq!(got_empty.len(), 1, "{got_empty:#?}");
+    assert!(matches!(
+        &got_empty[0],
+        Block::Paragraph { style: None, .. }
+    ));
+
+    let got_normal = blocks(
+        r#"#styled("Title", kind: "title")[Report Title]
+
+Plain"#,
+    );
+    assert_eq!(got_normal.len(), 2, "{got_normal:#?}");
+    assert!(matches!(
+        &got_normal[0],
+        Block::Paragraph {
+            style: Some(s),
+            ..
+        } if s == "Title"
+    ));
+    assert!(matches!(
+        &got_normal[1],
+        Block::Paragraph { style: None, .. }
+    ));
+}
+
+#[test]
+fn r2_p2_8_typst_nested_list_type_change_preserves_hierarchy() {
+    let got = blocks("- A\n  - B\n  + C\n- D\n");
+    assert_eq!(got.len(), 1, "{got:#?}");
+    let Block::List(outer) = &got[0] else {
+        panic!("expected single list: {got:#?}");
+    };
+    assert!(!outer.ordered);
+    assert_eq!(outer.items.len(), 2);
+    assert_eq!(text_of(&outer.items[0].content), "A");
+    assert_eq!(text_of(&outer.items[1].content), "D");
+    let sub0 = outer.items[0].list.as_ref().expect("bullet B");
+    assert!(!sub0.ordered);
+    assert_eq!(text_of(&sub0.items[0].content), "B");
+    assert_eq!(outer.items[0].extra_lists.len(), 1);
+    assert!(outer.items[0].extra_lists[0].ordered);
+    assert_eq!(
+        text_of(&outer.items[0].extra_lists[0].items[0].content),
+        "C"
+    );
+}

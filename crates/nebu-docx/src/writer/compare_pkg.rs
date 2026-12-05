@@ -13,6 +13,8 @@ use super::xml::PPR_ORDER;
 const W: &str = ns::W;
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const W14_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
 const STYLES_REL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
 const NUMBERING_REL: &str =
@@ -1546,7 +1548,18 @@ impl PkgBridge {
         old_doc: &mut Document,
         out_doc: &mut Document,
         new_main: &str,
+        ids: &mut Ids,
+        keep_state: Option<&mut KeepIdState>,
     ) -> Result<(), Error> {
+        let mut owned_state;
+        let keep_state = match keep_state {
+            Some(ks) => ks,
+            None => {
+                let parts = collect_story_parts(out_doc, new_main)?;
+                owned_state = KeepIdState::collect_parts(out_doc, &parts)?;
+                &mut owned_state
+            }
+        };
         let pending_parts = std::mem::take(&mut self.pending_parts);
         for p in &pending_parts {
             self.copy_part_with_rels(old_doc, out_doc, &p.old_part, &p.new_part, &p.content_type)?;
@@ -1579,6 +1592,8 @@ impl PkgBridge {
                 "word/footnotes.xml",
                 FOOTNOTES_REL,
                 FOOTNOTES_CT,
+                ids,
+                keep_state,
             )?;
         }
 
@@ -1599,6 +1614,8 @@ impl PkgBridge {
                 "word/endnotes.xml",
                 ENDNOTES_REL,
                 ENDNOTES_CT,
+                ids,
+                keep_state,
             )?;
         }
 
@@ -1619,6 +1636,8 @@ impl PkgBridge {
                 "word/comments.xml",
                 COMMENTS_REL,
                 COMMENTS_CT,
+                ids,
+                keep_state,
             )?;
         }
 
@@ -1820,9 +1839,10 @@ impl PkgBridge {
         let mut num_to_add: Vec<(String, Option<String>, String)> = Vec::new();
         let mut abs_remap: HashMap<String, String> = HashMap::new();
 
-        {
+        let old_ignorable = {
             let ot = old_doc.xml(old_num_part)?;
             let or = ot.root_element();
+            let ign = collect_root_ignorable(ot)?;
             let mut old_abs_nodes: HashMap<String, NodeId> = HashMap::new();
             let mut old_num_nodes: HashMap<String, NodeId> = HashMap::new();
             for c in ot.elements(or)? {
@@ -1882,9 +1902,11 @@ impl PkgBridge {
                 }
                 num_to_add.push((target_nid.clone(), mapped_aid_opt, num_xml));
             }
-        }
+            ign
+        };
 
         let nt = out_doc.xml(&new_num_part)?;
+        merge_root_ignorable(nt, &old_ignorable)?;
         let nr = nt.root_element();
         let first_num = nt.child(nr, Some(W), "num")?;
         let mac_cleanup = nt.child(nr, Some(W), "numIdMacAtCleanup")?;
@@ -1928,6 +1950,8 @@ impl PkgBridge {
         default_part: &str,
         rel_kind: &str,
         content_type: &str,
+        ids: &mut Ids,
+        keep_state: &mut KeepIdState,
     ) -> Result<(), Error> {
         let new_part = match new_part_opt {
             Some(p) => p.to_string(),
@@ -1985,11 +2009,72 @@ impl PkgBridge {
             for (new_id, xml) in frags {
                 for node in nt.parse_fragment(&xml, &[("w", W), ("r", R_NS)])? {
                     nt.set_attribute(node, Some(W), "w:id", &new_id)?;
-                    // Remap any relationships, styles, and numbering inside the
-                    // imported note/comment in the context of `old_part` -> `new_part`.
+                    // Remap relationships, styles, numbering, and collision-safe
+                    // internal identities (paragraph, bookmark, SDT, drawing,
+                    // revision IDs) inside the imported note/comment.
+                    let mut active_bookmarks: HashMap<String, String> = HashMap::new();
+                    let mut renamed_bookmarks: HashMap<String, String> = HashMap::new();
+                    let mut orphan_bookmark_ends: Vec<NodeId> = Vec::new();
                     let all_nodes: Vec<NodeId> =
                         std::iter::once(node).chain(nt.descendants(node)?).collect();
                     for n in all_nodes {
+                        let elem_name = nt
+                            .name(n)?
+                            .map(|nm| (nm.namespace.map(str::to_string), nm.local.to_string()));
+                        let parent_w_local = nt.parent(n)?.and_then(|p| {
+                            nt.name(p)
+                                .ok()
+                                .flatten()
+                                .filter(|nm| nm.namespace == Some(W))
+                                .map(|nm| nm.local.to_string())
+                        });
+                        if let Some((Some(ens), elocal)) = &elem_name
+                            && ens == W
+                        {
+                            if elocal == "bookmarkStart" {
+                                let old_id = nt
+                                    .attribute(n, Some(W), "id")?
+                                    .map(|v| v.into_owned())
+                                    .unwrap_or_default();
+                                let new_bm_id = keep_state.alloc_bookmark_id(&old_id, ids);
+                                active_bookmarks.insert(old_id, new_bm_id.clone());
+                                nt.set_attribute(n, Some(W), "w:id", &new_bm_id)?;
+                                if let Some(old_name) =
+                                    nt.attribute(n, Some(W), "name")?.map(|v| v.into_owned())
+                                {
+                                    let new_name = keep_state.alloc_bookmark_name(&old_name);
+                                    if new_name != old_name {
+                                        renamed_bookmarks.insert(old_name, new_name.clone());
+                                        nt.set_attribute(n, Some(W), "w:name", &new_name)?;
+                                    }
+                                }
+                                continue;
+                            }
+                            if elocal == "bookmarkEnd" {
+                                let old_id = nt
+                                    .attribute(n, Some(W), "id")?
+                                    .map(|v| v.into_owned())
+                                    .unwrap_or_default();
+                                if let Some(mapped_id) = active_bookmarks.remove(&old_id) {
+                                    nt.set_attribute(n, Some(W), "w:id", &mapped_id)?;
+                                } else {
+                                    orphan_bookmark_ends.push(n);
+                                }
+                                continue;
+                            }
+                        }
+
+                        let is_drawing_id_elem = elem_name.as_ref().is_some_and(|(ens, elocal)| {
+                            (ens.as_deref() == Some(WP_NS) && elocal == "docPr")
+                                || elocal == "cNvPr"
+                        });
+                        let is_sdt_id_elem = elem_name.as_ref().is_some_and(|(ens, elocal)| {
+                            ens.as_deref() == Some(W) && elocal == "id"
+                        }) && parent_w_local.as_deref() == Some("sdtPr");
+                        let is_rev_elem = elem_name.as_ref().is_some_and(|(ens, elocal)| {
+                            is_revision_id_elem(ens.as_deref(), elocal)
+                        });
+
                         let attrs: Vec<(Option<String>, String, String, String)> = nt
                             .attributes(n)?
                             .into_iter()
@@ -2013,10 +2098,36 @@ impl PkgBridge {
                                 )
                             })
                             .collect();
-                        let elem_name = nt
-                            .name(n)?
-                            .map(|nm| (nm.namespace.map(str::to_string), nm.local.to_string()));
                         for (ans, alocal, aqname, aval) in attrs {
+                            if ans.as_deref() == Some(W14_NS) && alocal == "paraId" {
+                                let final_val = match u32::from_str_radix(aval.trim(), 16) {
+                                    Ok(v) if ids.reserve_para(v) => aval,
+                                    _ => format!("{:08X}", ids.para()),
+                                };
+                                nt.set_attribute(n, Some(W14_NS), &aqname, &final_val)?;
+                                continue;
+                            }
+                            if is_sdt_id_elem && ans.as_deref() == Some(W) && alocal == "val" {
+                                let mapped = keep_state.alloc_sdt_id(&aval);
+                                nt.set_attribute(n, Some(W), &aqname, &mapped)?;
+                                continue;
+                            }
+                            if is_drawing_id_elem && ans.is_none() && alocal == "id" {
+                                let final_val = match aval.trim().parse::<u64>() {
+                                    Ok(v) if ids.reserve_drawing(v) => aval,
+                                    _ => ids.drawing().to_string(),
+                                };
+                                nt.set_attribute(n, None, &aqname, &final_val)?;
+                                continue;
+                            }
+                            if is_rev_elem && ans.as_deref() == Some(W) && alocal == "id" {
+                                let final_val = match aval.trim().parse::<u64>() {
+                                    Ok(v) if ids.reserve_revision(v) => aval,
+                                    _ => ids.revision().to_string(),
+                                };
+                                nt.set_attribute(n, Some(W), &aqname, &final_val)?;
+                                continue;
+                            }
                             if ans.as_deref() == Some(R_NS)
                                 && matches!(alocal.as_str(), "id" | "embed" | "link")
                                 && let Some(mapped) = import_rel_into(
@@ -2051,6 +2162,17 @@ impl PkgBridge {
                                 }
                             }
                         }
+                    }
+                    for orphan in orphan_bookmark_ends {
+                        nt.detach(orphan)?;
+                    }
+                    for mapped_id in active_bookmarks.values() {
+                        let end_el = nt.create_element(Some(W), "w:bookmarkEnd")?;
+                        nt.set_attribute(end_el, Some(W), "w:id", mapped_id)?;
+                        nt.append(node, end_el)?;
+                    }
+                    if !renamed_bookmarks.is_empty() {
+                        remap_bookmark_refs(nt, node, &renamed_bookmarks)?;
                     }
                     nt.append(nr, node)?;
                 }
@@ -2686,4 +2808,398 @@ pub(crate) fn merge_root_ignorable(
         tree.set_attribute(root, Some(MC_NS), &mc_attr, &prefixes.join(" "))?;
     }
     Ok(())
+}
+
+/// Returns true for elements whose `w:id` attribute is a Word revision ID.
+pub(crate) fn is_revision_id_elem(ns: Option<&str>, local: &str) -> bool {
+    (ns == Some(W)
+        && (matches!(
+            local,
+            "ins"
+                | "del"
+                | "moveFrom"
+                | "moveTo"
+                | "cellIns"
+                | "cellDel"
+                | "cellMerge"
+                | "moveFromRangeStart"
+                | "moveFromRangeEnd"
+                | "moveToRangeStart"
+                | "moveToRangeEnd"
+        ) || local.ends_with("Change")
+            || local.starts_with("customXml")))
+        || (ns == Some(W14_NS) && matches!(local, "conflictIns" | "conflictDel"))
+}
+
+/// Collects the main part plus any existing footnotes, endnotes, and comments
+/// parts in `doc`, parsing each so `Ids::collect` and `KeepIdState` can scan them.
+pub(crate) fn collect_story_parts(doc: &mut Document, main: &str) -> Result<Vec<String>, Error> {
+    let rels = collect_rels(doc, main)?;
+    let mut parts = vec![main.to_string()];
+    for rel_kind in [FOOTNOTES_REL, ENDNOTES_REL, COMMENTS_REL] {
+        if let Some(p) = find_rel_part(&rels, rel_kind)
+            && !parts.iter().any(|existing| existing == &p)
+        {
+            parts.push(p);
+        }
+    }
+    for p in &parts {
+        let _ = doc.xml(p)?;
+    }
+    Ok(parts)
+}
+
+/// Document-wide ID state across main and note parts so bookmarks and
+/// content-control IDs never collide with generated content or repeated imports.
+pub(crate) struct KeepIdState {
+    used_bookmark_ids: HashSet<String>,
+    used_bookmark_names: HashSet<String>,
+    used_sdt_ids: HashSet<i32>,
+    next_sdt_id: i32,
+}
+
+impl KeepIdState {
+    pub(crate) fn collect_parts(doc: &mut Document, parts: &[String]) -> Result<Self, Error> {
+        let mut used_bookmark_ids = HashSet::new();
+        let mut used_bookmark_names = HashSet::new();
+        let mut used_sdt_ids = HashSet::new();
+        let mut max_sdt_id: i32 = 1;
+
+        for part in parts {
+            let tree = doc.xml(part)?;
+            for n in tree.descendants(tree.root_element())? {
+                let Some(name) = tree.name(n)? else { continue };
+                if name.namespace != Some(W) {
+                    continue;
+                }
+                if name.local == "bookmarkStart" {
+                    if let Some(id) = tree.attribute(n, Some(W), "id")? {
+                        used_bookmark_ids.insert(id.into_owned());
+                    }
+                    if let Some(bm) = tree.attribute(n, Some(W), "name")? {
+                        used_bookmark_names.insert(bm.into_owned());
+                    }
+                } else if name.local == "sdtPr"
+                    && let Some(id_el) = tree.child(n, Some(W), "id")?
+                    && let Some(val) = tree.attribute(id_el, Some(W), "val")?
+                    && let Ok(v) = val.trim().parse::<i32>()
+                {
+                    used_sdt_ids.insert(v);
+                    if v > max_sdt_id {
+                        max_sdt_id = v;
+                    }
+                }
+            }
+        }
+
+        Ok(Self {
+            used_bookmark_ids,
+            used_bookmark_names,
+            used_sdt_ids,
+            next_sdt_id: max_sdt_id.saturating_add(1).max(1),
+        })
+    }
+
+    pub(crate) fn alloc_bookmark_id(&mut self, old_id: &str, ids: &mut Ids) -> String {
+        if !old_id.is_empty() && self.used_bookmark_ids.insert(old_id.to_string()) {
+            return old_id.to_string();
+        }
+        loop {
+            let fresh = ids.bookmark().to_string();
+            if self.used_bookmark_ids.insert(fresh.clone()) {
+                return fresh;
+            }
+        }
+    }
+
+    pub(crate) fn alloc_bookmark_name(&mut self, old_name: &str) -> String {
+        if self.used_bookmark_names.insert(old_name.to_string()) {
+            return old_name.to_string();
+        }
+        let mut k = 1u32;
+        loop {
+            let suffix = format!("_keep{k}");
+            let max_prefix = 40usize.saturating_sub(suffix.len());
+            let prefix: String = old_name.chars().take(max_prefix).collect();
+            let cand = format!("{prefix}{suffix}");
+            if self.used_bookmark_names.insert(cand.clone()) {
+                return cand;
+            }
+            k += 1;
+        }
+    }
+
+    pub(crate) fn alloc_sdt_id(&mut self, old_val: &str) -> String {
+        if let Ok(v) = old_val.trim().parse::<i32>()
+            && self.used_sdt_ids.insert(v)
+        {
+            if v >= self.next_sdt_id {
+                self.next_sdt_id = v.saturating_add(1).max(1);
+            }
+            return old_val.to_string();
+        }
+        loop {
+            let v = self.next_sdt_id;
+            self.next_sdt_id = self.next_sdt_id.wrapping_add(1);
+            if self.next_sdt_id <= 0 {
+                self.next_sdt_id = 1;
+            }
+            if v > 0 && self.used_sdt_ids.insert(v) {
+                return v.to_string();
+            }
+        }
+    }
+}
+
+struct FieldFrame {
+    in_instr: bool,
+    instr_nodes: Vec<(NodeId, NodeId, String)>,
+}
+
+/// Remaps internal bookmark targets (`w:hyperlink/@w:anchor`, `w:fldSimple/@w:instr`,
+/// and complex fields split or nested across `w:fldChar`/`w:instrText` runs) inside
+/// an imported subtree when bookmarks were renamed to avoid collisions.
+pub(crate) fn remap_bookmark_refs(
+    tree: &mut Tree,
+    root: NodeId,
+    renamed: &HashMap<String, String>,
+) -> Result<(), Error> {
+    if renamed.is_empty() {
+        return Ok(());
+    }
+    let nodes: Vec<NodeId> = std::iter::once(root)
+        .chain(tree.descendants(root)?)
+        .collect();
+    let mut stack: Vec<FieldFrame> = Vec::new();
+    for n in nodes {
+        let Some(name) = tree.name(n)? else { continue };
+        if name.namespace != Some(W) {
+            continue;
+        }
+        match name.local {
+            "hyperlink" => {
+                if let Some(anchor) = tree
+                    .attribute(n, Some(W), "anchor")?
+                    .map(|v| v.into_owned())
+                    && let Some(new_name) = renamed.get(&anchor)
+                {
+                    tree.set_attribute(n, Some(W), "w:anchor", new_name)?;
+                }
+            }
+            "fldSimple" => {
+                if let Some(instr) = tree.attribute(n, Some(W), "instr")?.map(|v| v.into_owned())
+                    && let Some(updated) = rewrite_field_instr(&instr, renamed)
+                {
+                    tree.set_attribute(n, Some(W), "w:instr", &updated)?;
+                }
+            }
+            "fldChar" => {
+                let kind = tree
+                    .attribute(n, Some(W), "fldCharType")?
+                    .map(|v| v.into_owned());
+                match kind.as_deref() {
+                    Some("begin") => {
+                        stack.push(FieldFrame {
+                            in_instr: true,
+                            instr_nodes: Vec::new(),
+                        });
+                    }
+                    Some("separate") => {
+                        if let Some(top) = stack.last_mut()
+                            && top.in_instr
+                        {
+                            top.in_instr = false;
+                            flush_field_instr_nodes(tree, &top.instr_nodes, renamed)?;
+                        }
+                    }
+                    Some("end") => {
+                        if let Some(top) = stack.pop()
+                            && top.in_instr
+                        {
+                            flush_field_instr_nodes(tree, &top.instr_nodes, renamed)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "instrText" => {
+                let kids: Vec<NodeId> = tree.children(n)?.collect();
+                for k in kids {
+                    if tree.kind(k)? == NodeKind::Text
+                        && let Some(txt) = tree.text(k)?.map(|v| v.into_owned())
+                    {
+                        if let Some(top) = stack.last_mut() {
+                            if top.in_instr {
+                                top.instr_nodes.push((n, k, txt));
+                            }
+                        } else if let Some(updated) = rewrite_field_instr(&txt, renamed) {
+                            tree.set_text(k, &updated)?;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    while let Some(top) = stack.pop() {
+        if top.in_instr {
+            flush_field_instr_nodes(tree, &top.instr_nodes, renamed)?;
+        }
+    }
+    Ok(())
+}
+
+fn flush_field_instr_nodes(
+    tree: &mut Tree,
+    nodes: &[(NodeId, NodeId, String)],
+    renamed: &HashMap<String, String>,
+) -> Result<(), Error> {
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let mut full = String::new();
+    for (_, _, txt) in nodes {
+        full.push_str(txt);
+    }
+    let Some(updated) = rewrite_field_instr(&full, renamed) else {
+        return Ok(());
+    };
+    let (first_elem, first_text, _) = nodes[0];
+    tree.set_text(first_text, &updated)?;
+    if updated.starts_with(char::is_whitespace) || updated.ends_with(char::is_whitespace) {
+        tree.set_attribute(first_elem, Some(XML_NS), "xml:space", "preserve")?;
+    }
+    for &(_, text_node, _) in &nodes[1..] {
+        tree.set_text(text_node, "")?;
+    }
+    Ok(())
+}
+
+struct FieldToken {
+    start: usize,
+    end: usize,
+    value: String,
+    quoted: bool,
+}
+
+fn tokenize_field_instr(instr: &str) -> Vec<FieldToken> {
+    let bytes = instr.as_bytes();
+    let mut i = 0usize;
+    let mut tokens = Vec::new();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let start = i;
+        if bytes[i] == b'"' {
+            i += 1;
+            let mut val = String::new();
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'"' | b'\\')
+                {
+                    val.push(bytes[i + 1] as char);
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                } else {
+                    let ch = instr[i..].chars().next().unwrap();
+                    val.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+            tokens.push(FieldToken {
+                start,
+                end: i,
+                value: val,
+                quoted: true,
+            });
+        } else {
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            tokens.push(FieldToken {
+                start,
+                end: i,
+                value: instr[start..i].to_string(),
+                quoted: false,
+            });
+        }
+    }
+    tokens
+}
+
+pub(crate) fn rewrite_field_instr(
+    instr: &str,
+    renamed: &HashMap<String, String>,
+) -> Option<String> {
+    let tokens = tokenize_field_instr(instr);
+    let code = tokens.first()?.value.to_ascii_uppercase();
+    let target_idx = match code.as_str() {
+        "REF" | "PAGEREF" => {
+            let mut idx = 1usize;
+            let mut found = None;
+            while idx < tokens.len() {
+                let tok = &tokens[idx];
+                if !tok.quoted && tok.value.starts_with('\\') {
+                    // `\d` takes a separator argument; other REF/PAGEREF switches are flags.
+                    if tok.value.eq_ignore_ascii_case("\\d") {
+                        idx += 2;
+                    } else {
+                        idx += 1;
+                    }
+                    continue;
+                }
+                found = Some(idx);
+                break;
+            }
+            found
+        }
+        "HYPERLINK" => {
+            let mut idx = 1usize;
+            let mut has_external_dest = false;
+            let mut found = None;
+            while idx < tokens.len() {
+                let tok = &tokens[idx];
+                if !tok.quoted && tok.value.starts_with('\\') {
+                    if tok.value.eq_ignore_ascii_case("\\l") {
+                        if !has_external_dest && idx + 1 < tokens.len() {
+                            found = Some(idx + 1);
+                        }
+                        break;
+                    }
+                    if tok.value.eq_ignore_ascii_case("\\o")
+                        || tok.value.eq_ignore_ascii_case("\\t")
+                    {
+                        idx += 2;
+                    } else {
+                        idx += 1;
+                    }
+                    continue;
+                }
+                if !tok.value.is_empty() {
+                    has_external_dest = true;
+                }
+                idx += 1;
+            }
+            found
+        }
+        _ => None,
+    }?;
+
+    let tok = &tokens[target_idx];
+    let new_name = renamed.get(&tok.value)?;
+    let replacement = if tok.quoted {
+        format!("\"{new_name}\"")
+    } else {
+        new_name.clone()
+    };
+    let mut out = String::with_capacity(instr.len() + replacement.len());
+    out.push_str(&instr[..tok.start]);
+    out.push_str(&replacement);
+    out.push_str(&instr[tok.end..]);
+    Some(out)
 }

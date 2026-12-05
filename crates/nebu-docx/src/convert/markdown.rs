@@ -966,34 +966,30 @@ fn build_md_list(
             break;
         }
         if *ind > indent {
-            if items.last().is_some_and(|last| last.list.is_some()) {
-                break;
-            }
             let sub = build_md_list(flat, pos, *ind, depth + 1, max_depth)?;
             if let Some(last) = items.last_mut() {
-                last.list = Some(Box::new(sub));
+                last.push_sub_list(sub);
             } else {
                 items.push(ListItem {
                     content: Vec::new(),
                     list: Some(Box::new(sub)),
+                    extra_lists: Vec::new(),
                 });
             }
             continue;
         }
         let content = flat[*pos].2.clone();
         *pos += 1;
-        let sub = if *pos < flat.len() && flat[*pos].0 > indent {
-            Some(Box::new(build_md_list(
-                flat,
-                pos,
-                flat[*pos].0,
-                depth + 1,
-                max_depth,
-            )?))
-        } else {
-            None
+        let mut item = ListItem {
+            content,
+            list: None,
+            extra_lists: Vec::new(),
         };
-        items.push(ListItem { content, list: sub });
+        while *pos < flat.len() && flat[*pos].0 > indent {
+            let sub = build_md_list(flat, pos, flat[*pos].0, depth + 1, max_depth)?;
+            item.push_sub_list(sub);
+        }
+        items.push(item);
     }
     Ok(List { ordered, items })
 }

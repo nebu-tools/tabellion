@@ -82,10 +82,12 @@ fn session_matches_batch_byte_for_byte_with_captions_and_references() {
                 ListItem {
                     content: vec![Inline::text("Item A")],
                     list: None,
+                    extra_lists: vec![],
                 },
                 ListItem {
                     content: vec![Inline::text("Item B")],
                     list: None,
+                    extra_lists: vec![],
                 },
             ],
         }),

@@ -101,6 +101,7 @@ struct MainXmlMeta {
     para_inline_maths: HashMap<NodeId, Vec<String>>,
     para_mark_deleted: HashSet<NodeId>,
     para_mark_inserted: HashSet<NodeId>,
+    para_has_unrepresentable_xml: HashSet<NodeId>,
     tables: HashMap<NodeId, TableXml>,
 }
 
@@ -147,6 +148,7 @@ fn collect_main_xml_meta(doc: &mut Document, main: &str) -> Result<MainXmlMeta, 
         para_inline_maths: HashMap::new(),
         para_mark_deleted: HashSet::new(),
         para_mark_inserted: HashSet::new(),
+        para_has_unrepresentable_xml: HashSet::new(),
         tables: HashMap::new(),
     };
 
@@ -212,21 +214,27 @@ fn collect_para_xml(tree: &Tree, p: NodeId, meta: &mut MainXmlMeta) -> Result<()
     }
 
     let mut inline_maths = Vec::new();
-    for ch in tree.children(p)? {
-        let Some(name) = tree.name(ch)? else {
+    for desc in tree.descendants(p)? {
+        let Some(name) = tree.name(desc)? else {
             continue;
         };
-        if name.namespace == Some(M) {
+        if name.namespace == Some(W) && matches!(name.local, "customXml" | "sdt" | "smartTag") {
+            meta.para_has_unrepresentable_xml.insert(p);
+        } else if name.namespace == Some(M) {
             if name.local == "oMathPara" {
-                if let Some(omath) = tree.child(ch, Some(M), "oMath")?
+                if let Some(omath) = tree.child(desc, Some(M), "oMath")?
                     && let Ok(xml) = tree.serialize_node(omath)
                 {
                     meta.para_display_math.insert(p, xml);
                 }
-            } else if name.local == "oMath"
-                && let Ok(xml) = tree.serialize_node(ch)
-            {
-                inline_maths.push(xml);
+            } else if name.local == "oMath" {
+                let inside_para = tree
+                    .parent(desc)?
+                    .and_then(|par| tree.name(par).ok().flatten())
+                    .is_some_and(|nm| nm.namespace == Some(M) && nm.local == "oMathPara");
+                if !inside_para && let Ok(xml) = tree.serialize_node(desc) {
+                    inline_maths.push(xml);
+                }
             }
         }
     }
@@ -424,120 +432,117 @@ enum CaptionKind {
     Other,
 }
 
-impl<'a> Extractor<'a> {
-    fn extract_body(&mut self) -> Result<Vec<Block>, Error> {
-        let blocks = self.views.blocks();
-        let mut out: Vec<Block> = Vec::new();
-        let mut i = 0;
+enum LogicalBlock {
+    /// A single non-paragraph block or an unrepresentable paragraph block.
+    Single(usize),
+    /// One or more consecutive representable paragraphs joined by removed
+    /// paragraph marks under the active revision view (`start..=end`).
+    /// Effective paragraph properties (numbering, level, style, alignment)
+    /// come from the surviving tail paragraph `blocks[end]`.
+    Paragraph { start: usize, end: usize },
+}
 
+impl<'a> Extractor<'a> {
+    fn para_is_unrepresentable(&self, node: NodeId, content: &[view::Inline]) -> bool {
+        is_unrepresentable_paragraph(content)
+            || self.para_has_unrepresentable_math(node)
+            || self.xml_meta.para_has_unrepresentable_xml.contains(&node)
+    }
+
+    fn build_logical_blocks(&self, blocks: &[view::Block]) -> Vec<LogicalBlock> {
+        let mut logical = Vec::with_capacity(blocks.len());
+        let mut i = 0;
         while i < blocks.len() {
             let blk = &blocks[i];
-            match blk.kind {
-                BlockKind::Section | BlockKind::Bookmark => {
-                    i += 1;
-                }
-                BlockKind::ContentControl | BlockKind::Other => {
-                    out.push(Block::Keep {
-                        id: blk.id.to_string(),
-                    });
-                    i += 1;
-                }
-                BlockKind::Paragraph => {
-                    // Check if paragraph holds unrepresentable objects (text boxes, charts,
-                    // shapes, inline content controls, OLE objects, unsupported OMML, etc.).
-                    if is_unrepresentable_paragraph(&blk.content)
-                        || self.para_has_unrepresentable_math(blk.node)
-                    {
-                        out.push(Block::Keep {
-                            id: blk.id.to_string(),
-                        });
-                        i += 1;
-                        continue;
-                    }
+            if blk.kind != BlockKind::Paragraph
+                || self.para_is_unrepresentable(blk.node, &blk.content)
+            {
+                logical.push(LogicalBlock::Single(i));
+                i += 1;
+                continue;
+            }
+            let start = i;
+            let mut end = i;
+            while self.para_mark_removed(blocks[end].node)
+                && end + 1 < blocks.len()
+                && blocks[end + 1].kind == BlockKind::Paragraph
+                && !self.para_is_unrepresentable(blocks[end + 1].node, &blocks[end + 1].content)
+            {
+                end += 1;
+            }
+            logical.push(LogicalBlock::Paragraph { start, end });
+            i = end + 1;
+        }
+        logical
+    }
 
-                    // Check if this is a list item run.
-                    if blk.numbering.is_some() && blk.level.is_none() {
-                        let (lists, next_i) = self.extract_list(blocks, i)?;
+    fn extract_joined_inlines(
+        &mut self,
+        blocks: &[view::Block],
+        start: usize,
+        end: usize,
+        is_heading: bool,
+    ) -> Result<Vec<Inline>, Error> {
+        let mut merged =
+            self.extract_inlines(&blocks[start].content, blocks[start].node, is_heading)?;
+        for blk in &blocks[start + 1..=end] {
+            let next_inlines = self.extract_inlines(&blk.content, blk.node, is_heading)?;
+            extend_inlines_coalesced(&mut merged, next_inlines);
+        }
+        Ok(merged)
+    }
+
+    fn extract_body(&mut self) -> Result<Vec<Block>, Error> {
+        let blocks = self.views.blocks();
+        let logical = self.build_logical_blocks(blocks);
+        let mut out: Vec<Block> = Vec::new();
+        let mut li = 0;
+
+        while li < logical.len() {
+            match logical[li] {
+                LogicalBlock::Single(bi) => {
+                    let blk = &blocks[bi];
+                    match blk.kind {
+                        BlockKind::Section | BlockKind::Bookmark => {
+                            li += 1;
+                        }
+                        BlockKind::ContentControl | BlockKind::Other | BlockKind::Paragraph => {
+                            out.push(Block::Keep {
+                                id: blk.id.to_string(),
+                            });
+                            li += 1;
+                        }
+                        BlockKind::Table => {
+                            if self.table_has_unrepresentable(blk.node) {
+                                out.push(Block::Keep {
+                                    id: blk.id.to_string(),
+                                });
+                            } else {
+                                let tbl = self.extract_table(blk)?;
+                                out.push(Block::Table(tbl));
+                            }
+                            li += 1;
+                        }
+                    }
+                }
+                LogicalBlock::Paragraph { start, end } => {
+                    let tail = &blocks[end];
+
+                    // Check if this is a list item run (after paragraph-mark joining).
+                    if tail.numbering.is_some() && tail.level.is_none() {
+                        let (lists, next_li) = self.extract_list(&logical, blocks, li)?;
                         for list in lists {
                             out.push(Block::List(list));
                         }
-                        i = next_i;
+                        li = next_li;
                         continue;
                     }
 
-                    // Check if this is a table caption immediately preceding a representable table.
-                    if let Some(cap) = self.try_parse_caption(blk)?
-                        && cap.kind == CaptionKind::Table
-                        && i + 1 < blocks.len()
-                        && blocks[i + 1].kind == BlockKind::Table
-                        && !self.table_has_unrepresentable(blocks[i + 1].node)
-                    {
-                        let mut tbl = self.extract_table(&blocks[i + 1])?;
-                        tbl.caption = Some(cap.caption);
-                        tbl.label = cap.label;
-                        out.push(Block::Table(tbl));
-                        i += 2;
-                        continue;
-                    }
-
-                    // Check if this is an image-only paragraph followed by a Figure caption.
-                    if let Some(img) = self.try_extract_sole_image(blk)? {
-                        if i + 1 < blocks.len()
-                            && blocks[i + 1].kind == BlockKind::Paragraph
-                            && let Some(cap) = self.try_parse_caption(&blocks[i + 1])?
-                            && cap.kind == CaptionKind::Figure
-                        {
-                            out.push(Block::Figure {
-                                image: img,
-                                caption: cap.caption,
-                                label: cap.label,
-                            });
-                            i += 2;
-                            continue;
-                        }
-                        out.push(Block::Image { image: img });
-                        i += 1;
-                        continue;
-                    }
-
-                    // Check if this is a Figure caption immediately preceding an image-only paragraph.
-                    if let Some(cap) = self.try_parse_caption(blk)?
-                        && cap.kind == CaptionKind::Figure
-                        && i + 1 < blocks.len()
-                        && blocks[i + 1].kind == BlockKind::Paragraph
-                        && let Some(img) = self.try_extract_sole_image(&blocks[i + 1])?
-                    {
-                        out.push(Block::Figure {
-                            image: img,
-                            caption: cap.caption,
-                            label: cap.label,
-                        });
-                        i += 2;
-                        continue;
-                    }
-
-                    // If this paragraph's mark is removed under the active revision view
-                    // (e.g. `w:pPr/w:rPr/w:del` under Accepted, or `w:ins` under Rejected),
-                    // join it with the following paragraph(s) until a surviving mark.
-                    if self.para_mark_removed(blk.node) {
-                        let mut merged_inlines =
-                            self.extract_inlines(&blk.content, blk.node, false)?;
-                        let mut end_i = i;
-                        while end_i + 1 < blocks.len()
-                            && blocks[end_i + 1].kind == BlockKind::Paragraph
-                            && !is_unrepresentable_paragraph(&blocks[end_i + 1].content)
-                        {
-                            end_i += 1;
-                            let next_blk = &blocks[end_i];
-                            let next_inlines =
-                                self.extract_inlines(&next_blk.content, next_blk.node, false)?;
-                            extend_inlines_coalesced(&mut merged_inlines, next_inlines);
-                            if !self.para_mark_removed(next_blk.node) {
-                                break;
-                            }
-                        }
-                        let tail = &blocks[end_i];
+                    // Joined paragraph (multiple source paragraphs merged by revision marks).
+                    if start < end {
                         if let Some(level) = tail.level {
+                            let merged_inlines =
+                                self.extract_joined_inlines(blocks, start, end, true)?;
                             let label = find_ref_label(&tail.content);
                             out.push(Block::Heading {
                                 level: level.clamp(1, 9),
@@ -545,6 +550,8 @@ impl<'a> Extractor<'a> {
                                 label,
                             });
                         } else {
+                            let merged_inlines =
+                                self.extract_joined_inlines(blocks, start, end, false)?;
                             let style = self.paragraph_style_name(
                                 tail.style.as_deref(),
                                 tail.style_name.as_deref(),
@@ -556,25 +563,70 @@ impl<'a> Extractor<'a> {
                                 content: merged_inlines,
                             });
                         }
-                        i = end_i + 1;
+                        li += 1;
+                        continue;
+                    }
+
+                    let blk = &blocks[start];
+
+                    // Check if this is a table caption immediately preceding a representable table.
+                    if let Some(cap) = self.try_parse_caption(blk)?
+                        && cap.kind == CaptionKind::Table
+                        && li + 1 < logical.len()
+                        && let LogicalBlock::Single(next_bi) = logical[li + 1]
+                        && blocks[next_bi].kind == BlockKind::Table
+                        && !self.table_has_unrepresentable(blocks[next_bi].node)
+                    {
+                        let mut tbl = self.extract_table(&blocks[next_bi])?;
+                        tbl.caption = Some(cap.caption);
+                        tbl.label = cap.label;
+                        out.push(Block::Table(tbl));
+                        li += 2;
+                        continue;
+                    }
+
+                    // Check if this is an image-only paragraph followed by a Figure caption.
+                    if let Some(img) = self.try_extract_sole_image(blk)? {
+                        if li + 1 < logical.len()
+                            && let LogicalBlock::Paragraph { start: ns, end: ne } = logical[li + 1]
+                            && ns == ne
+                            && let Some(cap) = self.try_parse_caption(&blocks[ns])?
+                            && cap.kind == CaptionKind::Figure
+                        {
+                            out.push(Block::Figure {
+                                image: img,
+                                caption: cap.caption,
+                                label: cap.label,
+                            });
+                            li += 2;
+                            continue;
+                        }
+                        out.push(Block::Image { image: img });
+                        li += 1;
+                        continue;
+                    }
+
+                    // Check if this is a Figure caption immediately preceding an image-only paragraph.
+                    if let Some(cap) = self.try_parse_caption(blk)?
+                        && cap.kind == CaptionKind::Figure
+                        && li + 1 < logical.len()
+                        && let LogicalBlock::Paragraph { start: ns, end: ne } = logical[li + 1]
+                        && ns == ne
+                        && let Some(img) = self.try_extract_sole_image(&blocks[ns])?
+                    {
+                        out.push(Block::Figure {
+                            image: img,
+                            caption: cap.caption,
+                            label: cap.label,
+                        });
+                        li += 2;
                         continue;
                     }
 
                     if let Some(b) = self.extract_paragraph_block(blk)? {
                         out.push(b);
                     }
-                    i += 1;
-                }
-                BlockKind::Table => {
-                    if self.table_has_unrepresentable(blk.node) {
-                        out.push(Block::Keep {
-                            id: blk.id.to_string(),
-                        });
-                    } else {
-                        let tbl = self.extract_table(blk)?;
-                        out.push(Block::Table(tbl));
-                    }
-                    i += 1;
+                    li += 1;
                 }
             }
         }
@@ -815,22 +867,27 @@ impl<'a> Extractor<'a> {
 
     fn extract_list(
         &mut self,
+        logical: &[LogicalBlock],
         blocks: &[view::Block],
-        start: usize,
+        start_li: usize,
     ) -> Result<(Vec<List>, usize), Error> {
         let mut flat: Vec<(u8, bool, Vec<Inline>)> = Vec::new();
-        let mut i = start;
-        let first_ordered = self.is_ordered_numbering(blocks[start].numbering.as_ref());
+        let mut li = start_li;
+        let first_tail = match logical[start_li] {
+            LogicalBlock::Paragraph { end, .. } => &blocks[end],
+            LogicalBlock::Single(bi) => &blocks[bi],
+        };
+        let first_ordered = self.is_ordered_numbering(first_tail.numbering.as_ref());
 
-        while i < blocks.len() {
-            let blk = &blocks[i];
-            if blk.kind != BlockKind::Paragraph
-                || blk.level.is_some()
-                || is_unrepresentable_paragraph(&blk.content)
-            {
+        while li < logical.len() {
+            let LogicalBlock::Paragraph { start, end } = logical[li] else {
+                break;
+            };
+            let tail = &blocks[end];
+            if tail.level.is_some() {
                 break;
             }
-            let Some(num) = &blk.numbering else {
+            let Some(num) = &tail.numbering else {
                 break;
             };
             let ordered = self.is_ordered_numbering(Some(num));
@@ -838,9 +895,9 @@ impl<'a> Extractor<'a> {
             if num.level == 0 && !flat.is_empty() && ordered != first_ordered {
                 break;
             }
-            let inlines = self.extract_inlines(&blk.content, blk.node, false)?;
+            let inlines = self.extract_joined_inlines(blocks, start, end, false)?;
             flat.push((num.level, ordered, inlines));
-            i += 1;
+            li += 1;
         }
 
         let mut lists = Vec::new();
@@ -849,7 +906,7 @@ impl<'a> Extractor<'a> {
             let min_lvl = flat[pos].0;
             lists.push(build_nested_list(&flat, &mut pos, min_lvl));
         }
-        Ok((lists, i))
+        Ok((lists, li))
     }
 
     fn is_ordered_numbering(&self, num: Option<&view::NumberingRef>) -> bool {
@@ -926,9 +983,12 @@ impl<'a> Extractor<'a> {
                 for ch in &cell.children {
                     match ch {
                         CellChildXml::Paragraph(p_node) => {
-                            if let Some(p) = self.para_by_node.get(p_node)
-                                && is_unrepresentable_paragraph(&p.content)
-                            {
+                            let content = self
+                                .para_by_node
+                                .get(p_node)
+                                .map(|p| p.content.as_slice())
+                                .unwrap_or(&[]);
+                            if self.para_is_unrepresentable(*p_node, content) {
                                 return true;
                             }
                         }
@@ -1696,28 +1756,30 @@ fn build_nested_list(flat: &[(u8, bool, Vec<Inline>)], pos: &mut usize, level: u
             break;
         }
         if *lvl > level {
-            if items.last().is_some_and(|last| last.list.is_some()) {
-                break;
-            }
             let sub = build_nested_list(flat, pos, *lvl);
             if let Some(last) = items.last_mut() {
-                last.list = Some(Box::new(sub));
+                last.push_sub_list(sub);
             } else {
                 items.push(ListItem {
                     content: Vec::new(),
                     list: Some(Box::new(sub)),
+                    extra_lists: Vec::new(),
                 });
             }
             continue;
         }
         let content = flat[*pos].2.clone();
         *pos += 1;
-        let sub = if *pos < flat.len() && flat[*pos].0 > level {
-            Some(Box::new(build_nested_list(flat, pos, flat[*pos].0)))
-        } else {
-            None
+        let mut item = ListItem {
+            content,
+            list: None,
+            extra_lists: Vec::new(),
         };
-        items.push(ListItem { content, list: sub });
+        while *pos < flat.len() && flat[*pos].0 > level {
+            let sub = build_nested_list(flat, pos, flat[*pos].0);
+            item.push_sub_list(sub);
+        }
+        items.push(item);
     }
 
     List { ordered, items }

@@ -41,6 +41,8 @@ const STYLE_MARKER: &str = "tabellion-table-style";
 const KEEP_MARKER: &str = "tabellion-keep";
 /// The label of the marker `styled("...")[...]` puts before a block.
 const BLOCK_STYLE_MARKER: &str = "tabellion-style";
+/// The label of the marker `styled("...")[...]` puts after its body.
+const BLOCK_STYLE_END_MARKER: &str = "tabellion-style-end";
 
 /// How text is formatted around a point: the marks of enclosing elements
 /// (strong, emph, underline …) and the baseline to compare styles with.
@@ -205,43 +207,54 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         ctx: &Ctx<'a>,
     ) -> Result<Vec<Block>, Error> {
         self.descend(content.span(), |this| {
-            let pairs = this.realize(content, styles)?;
-            let mut blocks = Vec::new();
-            let mut para = Para::default();
-            for (c, s) in pairs {
-                if let Some(tag) = c.to_packed::<TagElem>() {
-                    if let Some(keep_id) = this.keep_marker(tag)? {
-                        para.flush(&mut blocks);
-                        blocks.push(Block::Keep { id: keep_id });
+            let saved_pending_style = this.pending_style.take();
+            let result = (|| {
+                let pairs = this.realize(content, styles)?;
+                let mut blocks = Vec::new();
+                let mut para = Para::default();
+                for (c, s) in pairs {
+                    if let Some(tag) = c.to_packed::<TagElem>() {
+                        if let Some(keep_id) = this.keep_marker(tag)? {
+                            para.flush(&mut blocks);
+                            this.pending_style = None;
+                            blocks.push(Block::Keep { id: keep_id });
+                            continue;
+                        }
+                        if let Some(style_name) = this.style_marker(tag)? {
+                            para.flush(&mut blocks);
+                            this.pending_style = Some(style_name);
+                            continue;
+                        }
+                        if this.style_end_marker(tag) {
+                            para.flush(&mut blocks);
+                            this.pending_style = None;
+                            continue;
+                        }
+                        if this.marker(tag, s)? {
+                            para.flush(&mut blocks);
+                        }
                         continue;
                     }
-                    if let Some(style_name) = this.style_marker(tag)? {
+                    if c.is::<ParbreakElem>() {
                         para.flush(&mut blocks);
-                        this.pending_style = Some(style_name);
                         continue;
                     }
-                    if this.marker(tag, s)? {
-                        para.flush(&mut blocks);
+                    if this.block(c, s, ctx, &mut para, &mut blocks)? {
+                        continue;
                     }
-                    continue;
+                    if para.inlines.is_empty() && para.align.is_none() {
+                        para.align = this.align_of(s, ctx.base);
+                    }
+                    this.inline(c, s, ctx, &mut para.inlines)?;
+                    if !para.inlines.is_empty() && para.style.is_none() {
+                        para.style = this.pending_style.take();
+                    }
                 }
-                if c.is::<ParbreakElem>() {
-                    para.flush(&mut blocks);
-                    continue;
-                }
-                if this.block(c, s, ctx, &mut para, &mut blocks)? {
-                    continue;
-                }
-                if para.inlines.is_empty() && para.align.is_none() {
-                    para.align = this.align_of(s, ctx.base);
-                }
-                this.inline(c, s, ctx, &mut para.inlines)?;
-                if !para.inlines.is_empty() && para.style.is_none() {
-                    para.style = this.pending_style.take();
-                }
-            }
-            para.flush(&mut blocks);
-            Ok(blocks)
+                para.flush(&mut blocks);
+                Ok(blocks)
+            })();
+            this.pending_style = saved_pending_style;
+            result
         })
     }
 
@@ -266,6 +279,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
     ) -> Result<bool, Error> {
         if let Some(h) = c.to_packed::<HeadingElem>() {
             para.flush(blocks);
+            self.pending_style = None;
             let level = h.resolve_level(s).get();
             if level > 9 {
                 return Err(self.unsupported(c.span(), "a heading below level 9"));
@@ -285,12 +299,14 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         }
         if let Some(list) = c.to_packed::<ListElem>() {
             para.flush(blocks);
+            self.pending_style = None;
             let list = self.bullet_list(list, s, ctx)?;
             blocks.push(Block::List(list));
             return Ok(true);
         }
         if let Some(list) = c.to_packed::<EnumElem>() {
             para.flush(blocks);
+            self.pending_style = None;
             let list = self.number_list(c, list, s, ctx)?;
             blocks.push(Block::List(list));
             return Ok(true);
@@ -383,6 +399,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             && eq.block.get(s)
         {
             para.flush(blocks);
+            self.pending_style = None;
             blocks.push(Block::Equation {
                 math: self.math(eq, s)?,
                 label: self.label(c)?,
@@ -391,6 +408,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         }
         if c.is::<PagebreakElem>() {
             para.flush(blocks);
+            self.pending_style = None;
             blocks.push(Block::PageBreak);
             return Ok(true);
         }
@@ -515,6 +533,18 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 message: "styled needs a style name string".into(),
             }),
         }
+    }
+
+    /// Returns true if `tag` is the closing marker of `#styled("...")[...]`.
+    fn style_end_marker(&self, tag: &Packed<TagElem>) -> bool {
+        let typst_library::introspection::Tag::Start(elem, _) = &tag.tag else {
+            return false;
+        };
+        elem.to_packed::<MetadataElem>().is_some()
+            && elem
+                .label()
+                .map(|l| l.resolve().as_str() == BLOCK_STYLE_END_MARKER)
+                == Some(true)
     }
 
     /// Reads the marker `styled-table` puts before its table, which
@@ -934,7 +964,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         })
     }
 
-    /// A list item: its text and one nested list after it.
+    /// A list item: its text and any nested lists after it.
     fn item(
         &mut self,
         body: &'a Content,
@@ -944,6 +974,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         self.descend(body.span(), |this| {
             let mut content = Vec::new();
             let mut list: Option<Box<List>> = None;
+            let mut extra_lists: Vec<List> = Vec::new();
             for (c, s) in this.realize(body, s)? {
                 if c.is::<TagElem>() {
                     continue;
@@ -957,9 +988,10 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 };
                 if let Some(nested) = nested {
                     if list.is_some() {
-                        return Err(this.unsupported(c.span(), "a list item with two lists"));
+                        extra_lists.push(nested);
+                    } else {
+                        list = Some(Box::new(nested));
                     }
-                    list = Some(Box::new(nested));
                     continue;
                 }
                 if c.is::<ParbreakElem>() {
@@ -976,7 +1008,11 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 this.inline(c, s, ctx, &mut content)?;
             }
             trim(&mut content);
-            Ok(ListItem { content, list })
+            Ok(ListItem {
+                content,
+                list,
+                extra_lists,
+            })
         })
     }
 

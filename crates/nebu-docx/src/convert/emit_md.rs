@@ -157,7 +157,7 @@ impl MdEmitter {
             self.emit_inlines(&item.content, &mut line, false);
             self.out.push_str(&line);
             self.out.push('\n');
-            if let Some(sub) = &item.list {
+            for sub in item.sub_lists() {
                 self.emit_list(sub, indent + 1);
             }
         }

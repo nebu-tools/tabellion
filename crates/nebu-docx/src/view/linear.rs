@@ -255,8 +255,10 @@ fn mixed(n: usize) -> Vec<Block> {
                         items: vec![ListItem {
                             content: vec![Inline::text("two")],
                             list: None,
+                            extra_lists: vec![],
                         }],
                     })),
+                    extra_lists: vec![],
                 }],
             }),
             3 => Block::Table(Table {

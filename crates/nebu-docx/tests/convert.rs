@@ -130,17 +130,21 @@ fn word_to_json_typst_markdown_rich_document() {
                                 ListItem {
                                     content: vec![Inline::text("Reedbed")],
                                     list: None,
+                                    extra_lists: vec![],
                                 },
                                 ListItem {
                                     content: vec![Inline::text("Willow")],
                                     list: None,
+                                    extra_lists: vec![],
                                 },
                             ],
                         })),
+                        extra_lists: vec![],
                     },
                     ListItem {
                         content: vec![Inline::text("South site")],
                         list: None,
+                        extra_lists: vec![],
                     },
                 ],
             }),
@@ -1311,32 +1315,784 @@ fn p2_12_markdown_code_span_matches_exact_backtick_run_length() {
 }
 
 #[test]
-fn p2_13_markdown_nested_list_type_change_preserves_orderedness() {
+fn p2_13_markdown_nested_list_type_change_preserves_hierarchy_and_orderedness() {
     let md = "- A\n  - B\n  1. C\n- D\n";
     let parsed = from_markdown(md, &ContentLimits::default()).unwrap();
     assert_eq!(
         parsed.blocks.len(),
-        3,
-        "expected split at nested type change: {parsed:?}"
+        1,
+        "A and D must remain in one top-level list: {parsed:?}"
     );
-    let Block::List(l0) = &parsed.blocks[0] else {
-        panic!("expected list 0");
+    let Block::List(outer) = &parsed.blocks[0] else {
+        panic!("expected single outer list");
     };
-    assert!(!l0.ordered);
-    assert_eq!(l0.items[0].content, vec![Inline::text("A")]);
-    let sub = l0.items[0].list.as_ref().expect("nested bullet B");
-    assert!(!sub.ordered);
-    assert_eq!(sub.items[0].content, vec![Inline::text("B")]);
+    assert!(!outer.ordered);
+    assert_eq!(outer.items.len(), 2);
+    assert_eq!(outer.items[0].content, vec![Inline::text("A")]);
+    assert_eq!(outer.items[1].content, vec![Inline::text("D")]);
 
-    let Block::List(l1) = &parsed.blocks[1] else {
-        panic!("expected list 1");
-    };
-    assert!(l1.ordered, "C must remain ordered");
-    assert_eq!(l1.items[0].content, vec![Inline::text("C")]);
+    let sub0 = outer.items[0].list.as_ref().expect("nested bullet B");
+    assert!(!sub0.ordered);
+    assert_eq!(sub0.items.len(), 1);
+    assert_eq!(sub0.items[0].content, vec![Inline::text("B")]);
 
-    let Block::List(l2) = &parsed.blocks[2] else {
-        panic!("expected list 2");
+    assert_eq!(
+        outer.items[0].extra_lists.len(),
+        1,
+        "C must remain a child list of A"
+    );
+    let sub1 = &outer.items[0].extra_lists[0];
+    assert!(sub1.ordered, "C must remain ordered");
+    assert_eq!(sub1.items.len(), 1);
+    assert_eq!(sub1.items[0].content, vec![Inline::text("C")]);
+
+    // Round-trip through Markdown, JSON, and DOCX.
+    let emitted_md = to_markdown(&parsed);
+    let reparsed = from_markdown(&emitted_md, &ContentLimits::default()).unwrap();
+    assert_eq!(reparsed, parsed);
+
+    let json = serde_json::to_string(&parsed).unwrap();
+    let from_json = Content::from_json(json.as_bytes()).unwrap();
+    assert_eq!(from_json, parsed);
+
+    let mut doc = template();
+    write_to_document(&mut doc, None, &parsed, &WriteOptions::default()).unwrap();
+    assert_xsd_valid(&mut doc, "p2_13 nested mixed list");
+    let bytes = doc.to_bytes().unwrap();
+    let mut reopened = Document::from_bytes(bytes).unwrap();
+    let extracted = extract_content(&mut reopened, &ExtractOptions::default()).unwrap();
+    assert_eq!(extracted.blocks.len(), 1);
+    let Block::List(doc_outer) = &extracted.blocks[0] else {
+        panic!("expected single list after DOCX round-trip: {extracted:?}");
     };
-    assert!(!l2.ordered);
-    assert_eq!(l2.items[0].content, vec![Inline::text("D")]);
+    assert!(!doc_outer.ordered);
+    assert_eq!(doc_outer.items.len(), 2);
+    assert_eq!(doc_outer.items[0].content, vec![Inline::text("A")]);
+    assert_eq!(doc_outer.items[1].content, vec![Inline::text("D")]);
+    assert!(!doc_outer.items[0].list.as_ref().unwrap().ordered);
+    assert_eq!(
+        doc_outer.items[0].list.as_ref().unwrap().items[0].content,
+        vec![Inline::text("B")]
+    );
+    assert_eq!(doc_outer.items[0].extra_lists.len(), 1);
+    assert!(doc_outer.items[0].extra_lists[0].ordered);
+    assert_eq!(
+        doc_outer.items[0].extra_lists[0].items[0].content,
+        vec![Inline::text("C")]
+    );
+}
+
+#[test]
+fn r2_p1_1_cross_paragraph_bookmark_preserved_repeated_and_partial() {
+    let mut src = template();
+    let main = src.main_part().to_string();
+    {
+        let tree = src.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        let frag = r#"<w:p><w:bookmarkStart w:id="7" w:name="Across"/><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r><w:bookmarkEnd w:id="7"/></w:p>"#;
+        let nodes = tree.parse_fragment(frag, &[("w", ns::W)]).unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut src, "cross-bookmark source");
+
+    // Case 1: keep both paragraphs -> bookmarkStart and bookmarkEnd must stay paired.
+    let mut out = template();
+    let content = Content {
+        blocks: vec![
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#1".into() },
+        ],
+        table_styles: vec![],
+    };
+    write_to_document(&mut out, Some(&mut src), &content, &WriteOptions::default()).unwrap();
+    assert_xsd_valid(&mut out, "cross-bookmark kept pair");
+    let out_main = out.main_part().to_string();
+    let out_xml = String::from_utf8(out.xml(&out_main).unwrap().to_bytes()).unwrap();
+    assert!(
+        out_xml.contains("w:bookmarkStart"),
+        "missing bookmarkStart: {out_xml}"
+    );
+    assert!(
+        out_xml.contains("w:bookmarkEnd"),
+        "missing bookmarkEnd: {out_xml}"
+    );
+    assert!(out_xml.contains("w:name=\"Across\""));
+
+    // Case 2: repeated pair [#0, #1, #0, #1] -> two distinct bookmark IDs and names.
+    let mut out_rep = template();
+    let content_rep = Content {
+        blocks: vec![
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#1".into() },
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#1".into() },
+        ],
+        table_styles: vec![],
+    };
+    write_to_document(
+        &mut out_rep,
+        Some(&mut src),
+        &content_rep,
+        &WriteOptions::default(),
+    )
+    .unwrap();
+    assert_xsd_valid(&mut out_rep, "cross-bookmark repeated pair");
+    let rep_main = out_rep.main_part().to_string();
+    let rep_tree = out_rep.xml(&rep_main).unwrap();
+    let mut starts = Vec::new();
+    let mut ends = Vec::new();
+    for n in rep_tree.descendants(rep_tree.root_element()).unwrap() {
+        let Some(nm) = rep_tree.name(n).unwrap() else {
+            continue;
+        };
+        if nm.namespace == Some(ns::W) && nm.local == "bookmarkStart" {
+            let id = rep_tree
+                .attribute(n, Some(ns::W), "id")
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            let name = rep_tree
+                .attribute(n, Some(ns::W), "name")
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            starts.push((id, name));
+        } else if nm.namespace == Some(ns::W) && nm.local == "bookmarkEnd" {
+            let id = rep_tree
+                .attribute(n, Some(ns::W), "id")
+                .unwrap()
+                .unwrap()
+                .into_owned();
+            ends.push(id);
+        }
+    }
+    assert_eq!(starts.len(), 2, "starts={starts:?}");
+    assert_eq!(ends.len(), 2, "ends={ends:?}");
+    assert_ne!(starts[0].0, starts[1].0, "duplicate bookmark IDs");
+    assert_ne!(starts[0].1, starts[1].1, "duplicate bookmark names");
+    assert_eq!(starts[0].0, ends[0]);
+    assert_eq!(starts[1].0, ends[1]);
+
+    // Case 3: partial selection [#0] only -> start is auto-closed with matching end.
+    let mut out_start = template();
+    let content_start = Content {
+        blocks: vec![Block::Keep { id: "#0".into() }],
+        table_styles: vec![],
+    };
+    write_to_document(
+        &mut out_start,
+        Some(&mut src),
+        &content_start,
+        &WriteOptions::default(),
+    )
+    .unwrap();
+    assert_xsd_valid(&mut out_start, "cross-bookmark start-only");
+    let out_start_main = out_start.main_part().to_string();
+    let s_xml = String::from_utf8(out_start.xml(&out_start_main).unwrap().to_bytes()).unwrap();
+    assert_eq!(s_xml.matches("w:bookmarkStart").count(), 1);
+    assert_eq!(s_xml.matches("w:bookmarkEnd").count(), 1);
+
+    // Case 4: partial selection [#1] only -> orphan end is omitted.
+    let mut out_end = template();
+    let content_end = Content {
+        blocks: vec![Block::Keep { id: "#1".into() }],
+        table_styles: vec![],
+    };
+    write_to_document(
+        &mut out_end,
+        Some(&mut src),
+        &content_end,
+        &WriteOptions::default(),
+    )
+    .unwrap();
+    assert_xsd_valid(&mut out_end, "cross-bookmark end-only");
+    let out_end_main = out_end.main_part().to_string();
+    let e_xml = String::from_utf8(out_end.xml(&out_end_main).unwrap().to_bytes()).unwrap();
+    assert_eq!(e_xml.matches("w:bookmarkStart").count(), 0);
+    assert_eq!(e_xml.matches("w:bookmarkEnd").count(), 0);
+}
+
+#[test]
+fn r2_p1_2_split_and_nested_complex_fields_remap_renamed_bookmark() {
+    let mut src = template();
+    let main = src.main_part().to_string();
+    {
+        let tree = src.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        let sdt = r#"<w:sdt>
+  <w:sdtPr><w:id w:val="101"/></w:sdtPr>
+  <w:sdtContent>
+    <w:p>
+      <w:bookmarkStart w:id="5" w:name="_Ref_sec-title"/>
+      <w:r><w:t>Kept</w:t></w:r>
+      <w:bookmarkEnd w:id="5"/>
+      <w:r><w:t xml:space="preserve"> ref: </w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> REF _Ref_sec-</w:instrText></w:r>
+      <w:r><w:instrText xml:space="preserve">title </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>Kept</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> PAGEREF "_Ref_sec-</w:instrText></w:r>
+      <w:r><w:instrText xml:space="preserve">title" \h </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>1</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> HYPERLINK \l "_Ref_sec-</w:instrText></w:r>
+      <w:r><w:instrText xml:space="preserve">title" </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>Link</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> HYPERLINK \l "</w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> REF _Ref_sec-</w:instrText></w:r>
+      <w:r><w:instrText xml:space="preserve">title </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>Kept</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+      <w:r><w:instrText xml:space="preserve">" </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>Nested</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    </w:p>
+  </w:sdtContent>
+</w:sdt>"#;
+        let nodes = tree.parse_fragment(sdt, &[("w", ns::W)]).unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut src, "split-field source");
+
+    let mut out = template();
+    let content = Content {
+        blocks: vec![
+            Block::Heading {
+                level: 1,
+                content: vec![Inline::text("New heading")],
+                label: Some("sec-title".into()),
+            },
+            Block::Keep { id: "#0".into() },
+        ],
+        table_styles: vec![],
+    };
+    write_to_document(&mut out, Some(&mut src), &content, &WriteOptions::default()).unwrap();
+    assert_xsd_valid(&mut out, "split-field output");
+
+    let out_main = out.main_part().to_string();
+    let out_xml = String::from_utf8(out.xml(&out_main).unwrap().to_bytes()).unwrap();
+    assert!(out_xml.contains("w:name=\"_Ref_sec-title_keep1\""));
+    assert!(
+        out_xml.contains("REF _Ref_sec-title_keep1"),
+        "REF not rewritten: {out_xml}"
+    );
+    assert!(
+        out_xml.contains("PAGEREF \"_Ref_sec-title_keep1\""),
+        "PAGEREF not rewritten: {out_xml}"
+    );
+    assert!(
+        out_xml.contains("HYPERLINK \\l \"_Ref_sec-title_keep1\""),
+        "HYPERLINK not rewritten: {out_xml}"
+    );
+    // update_fields must have kept the cached result as "Kept", NOT "New heading".
+    assert_eq!(
+        out_xml.matches(">New heading<").count(),
+        1,
+        "REF field pointed to heading: {out_xml}"
+    );
+}
+
+#[test]
+fn r2_p1_3_repeated_footnotes_and_endnotes_remap_internal_identities() {
+    let base = template();
+    let base_bytes = base.to_bytes().unwrap();
+    const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+    let fn_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+             xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="w14">
+  <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+  <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>
+  <w:footnote w:id="2">
+    <w:p w14:paraId="12345678">
+      <w:bookmarkStart w:id="7" w:name="NoteBm"/>
+      <w:r><w:t>Note text</w:t></w:r>
+      <w:bookmarkEnd w:id="7"/>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText xml:space="preserve"> REF Note</w:instrText></w:r>
+      <w:r><w:instrText xml:space="preserve">Bm </w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>Note text</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    </w:p>
+  </w:footnote>
+</w:footnotes>"#;
+    let mut patched = Vec::new();
+    {
+        use std::io::{Cursor, Read, Write};
+        let mut reader = zip::ZipArchive::new(Cursor::new(&base_bytes)).unwrap();
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut patched));
+        for i in 0..reader.len() {
+            let mut f = reader.by_index(i).unwrap();
+            let name = f.name().unwrap().into_owned();
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file(&name, opts).unwrap();
+            if name == "word/footnotes.xml" {
+                writer.write_all(fn_xml.as_bytes()).unwrap();
+            } else {
+                let mut buf = Vec::new();
+                f.read_to_end(&mut buf).unwrap();
+                writer.write_all(&buf).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+    let mut src = Document::from_bytes(patched).unwrap();
+    let main = src.main_part().to_string();
+    {
+        let en_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+            mc:Ignorable="w14">
+  <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
+  <w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>
+  <w:endnote w:id="2">
+    <w:p w14:paraId="23456789">
+      <w:bookmarkStart w:id="8" w:name="EndBm"/>
+      <w:r><w:t>Endnote text</w:t></w:r>
+      <w:bookmarkEnd w:id="8"/>
+    </w:p>
+  </w:endnote>
+</w:endnotes>"#;
+        src.add_part(
+            "word/endnotes.xml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
+            en_xml.as_bytes().to_vec(),
+        )
+        .unwrap();
+        src.add_relationship(
+            &main,
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes",
+            nebu_docx::Target::Part("word/endnotes.xml"),
+        )
+        .unwrap();
+    }
+    {
+        let tree = src.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        let p = r#"<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p>"#;
+        let nodes = tree.parse_fragment(p, &[("w", ns::W)]).unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut src, "note-inner source");
+
+    let mut out = template();
+    let content = Content {
+        blocks: vec![
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#0".into() },
+        ],
+        table_styles: vec![],
+    };
+    write_to_document(&mut out, Some(&mut src), &content, &WriteOptions::default()).unwrap();
+    assert_xsd_valid(&mut out, "note-inner repeated output");
+
+    for (part, expected_para, expected_bm) in [
+        ("word/footnotes.xml", "12345678", "NoteBm"),
+        ("word/endnotes.xml", "23456789", "EndBm"),
+    ] {
+        let tree = out.xml(part).unwrap();
+        let mut para_ids = Vec::new();
+        let mut bm_ids = Vec::new();
+        let mut bm_names = Vec::new();
+        for n in tree.descendants(tree.root_element()).unwrap() {
+            let Some(nm) = tree.name(n).unwrap() else {
+                continue;
+            };
+            if nm.namespace == Some(ns::W)
+                && nm.local == "p"
+                && let Some(pid) = tree.attribute(n, Some(W14), "paraId").unwrap()
+            {
+                para_ids.push(pid.into_owned());
+            }
+            if nm.namespace == Some(ns::W) && nm.local == "bookmarkStart" {
+                bm_ids.push(
+                    tree.attribute(n, Some(ns::W), "id")
+                        .unwrap()
+                        .unwrap()
+                        .into_owned(),
+                );
+                bm_names.push(
+                    tree.attribute(n, Some(ns::W), "name")
+                        .unwrap()
+                        .unwrap()
+                        .into_owned(),
+                );
+            }
+        }
+        let matching_paras: Vec<&String> =
+            para_ids.iter().filter(|id| *id == expected_para).collect();
+        assert_eq!(
+            matching_paras.len(),
+            1,
+            "{part}: expected {expected_para} once (not duplicated): {para_ids:?}"
+        );
+        let unique_paras: std::collections::HashSet<&String> = para_ids.iter().collect();
+        assert_eq!(
+            unique_paras.len(),
+            para_ids.len(),
+            "{part}: duplicate paraIds found: {para_ids:?}"
+        );
+        assert_eq!(bm_ids.len(), 2, "{part}: bm_ids={bm_ids:?}");
+        assert_ne!(bm_ids[0], bm_ids[1], "{part}: duplicate bookmark ID");
+        assert_eq!(
+            bm_names[0], expected_bm,
+            "{part}: first bookmark name should stay stable"
+        );
+        assert_ne!(bm_names[0], bm_names[1], "{part}: duplicate bookmark name");
+    }
+
+    // Also verify the second footnote's split REF field was rewritten to NoteBm_keep1.
+    let fn_out_xml = String::from_utf8(out.xml("word/footnotes.xml").unwrap().to_bytes()).unwrap();
+    assert!(
+        fn_out_xml.contains("REF NoteBm_keep1"),
+        "second footnote split REF not rewritten: {fn_out_xml}"
+    );
+}
+
+#[test]
+fn r2_p1_4_imported_numbering_preserves_mc_ignorable_and_passes_xsd() {
+    let base = template();
+    let base_bytes = base.to_bytes().unwrap();
+    let num_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+             xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="w15">
+  <w:abstractNum w:abstractNumId="55" w15:restartNumberingAfterBreak="1">
+    <w:multiLevelType w:val="singleLevel"/>
+    <w:lvl w:ilvl="0">
+      <w:start w:val="1"/>
+      <w:numFmt w:val="decimal"/>
+      <w:lvlText w:val="%1."/>
+      <w:lvlJc w:val="left"/>
+    </w:lvl>
+  </w:abstractNum>
+  <w:num w:numId="55">
+    <w:abstractNumId w:val="55"/>
+  </w:num>
+</w:numbering>"#;
+    let mut patched = Vec::new();
+    {
+        use std::io::{Cursor, Read, Write};
+        let mut reader = zip::ZipArchive::new(Cursor::new(&base_bytes)).unwrap();
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut patched));
+        for i in 0..reader.len() {
+            let mut f = reader.by_index(i).unwrap();
+            let name = f.name().unwrap().into_owned();
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file(&name, opts).unwrap();
+            if name == "word/numbering.xml" {
+                writer.write_all(num_xml.as_bytes()).unwrap();
+            } else {
+                let mut buf = Vec::new();
+                f.read_to_end(&mut buf).unwrap();
+                writer.write_all(&buf).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+    let mut src = Document::from_bytes(patched).unwrap();
+    let main = src.main_part().to_string();
+    {
+        let tree = src.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        let p = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="55"/></w:numPr></w:pPr><w:r><w:t>Numbered</w:t></w:r></w:p>"#;
+        let nodes = tree.parse_fragment(p, &[("w", ns::W)]).unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut src, "number-ext source");
+
+    let mut out = template();
+    let content = Content {
+        blocks: vec![Block::Keep { id: "#0".into() }],
+        table_styles: vec![],
+    };
+    write_to_document(&mut out, Some(&mut src), &content, &WriteOptions::default()).unwrap();
+    assert_xsd_valid(&mut out, "number-ext output");
+
+    let out_num = String::from_utf8(out.xml("word/numbering.xml").unwrap().to_bytes()).unwrap();
+    assert!(
+        out_num.contains("Ignorable"),
+        "missing mc:Ignorable: {out_num}"
+    );
+    assert!(
+        out_num.contains("restartNumberingAfterBreak=\"1\""),
+        "missing w15 attr: {out_num}"
+    );
+}
+
+#[test]
+fn r2_p1_5_numbered_paragraph_mark_revisions_join_list_items() {
+    for (mark_tag, join_rev, split_rev) in [
+        ("del", Revisions::Accepted, Revisions::Rejected),
+        ("ins", Revisions::Rejected, Revisions::Accepted),
+    ] {
+        let mut doc = template();
+        let main = doc.main_part().to_string();
+        {
+            let nt = doc.xml("word/numbering.xml").unwrap();
+            let root = nt.root_element();
+            let first_num = nt.child(root, Some(ns::W), "num").unwrap();
+            let abs_frag = r#"<w:abstractNum w:abstractNumId="77">
+    <w:multiLevelType w:val="singleLevel"/>
+    <w:lvl w:ilvl="0">
+      <w:start w:val="1"/>
+      <w:numFmt w:val="decimal"/>
+      <w:lvlText w:val="%1."/>
+      <w:lvlJc w:val="left"/>
+    </w:lvl>
+  </w:abstractNum>"#;
+            for n in nt.parse_fragment(abs_frag, &[("w", ns::W)]).unwrap() {
+                if let Some(anchor) = first_num {
+                    nt.insert_before(anchor, n).unwrap();
+                } else {
+                    nt.append(root, n).unwrap();
+                }
+            }
+            let num_frag = r#"<w:num w:numId="77"><w:abstractNumId w:val="77"/></w:num>"#;
+            for n in nt.parse_fragment(num_frag, &[("w", ns::W)]).unwrap() {
+                nt.append(root, n).unwrap();
+            }
+        }
+        {
+            let tree = doc.xml(&main).unwrap();
+            let body = tree
+                .child(tree.root_element(), Some(ns::W), "body")
+                .unwrap()
+                .unwrap();
+            let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+            let existing: Vec<_> = tree.children(body).unwrap().collect();
+            for ch in existing {
+                if Some(ch) != sect {
+                    tree.detach(ch).unwrap();
+                }
+            }
+            let frag = format!(
+                r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="77"/></w:numPr><w:rPr><w:{mark_tag} w:id="1" w:author="Tester" w:date="2026-01-01T00:00:00Z"/></w:rPr></w:pPr><w:r><w:t>First</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="77"/></w:numPr></w:pPr><w:r><w:t>Second</w:t></w:r></w:p>"#
+            );
+            let nodes = tree.parse_fragment(&frag, &[("w", ns::W)]).unwrap();
+            for n in nodes {
+                if let Some(s) = sect {
+                    tree.insert_before(s, n).unwrap();
+                } else {
+                    tree.append(body, n).unwrap();
+                }
+            }
+        }
+        assert_xsd_valid(&mut doc, &format!("list-mark-{mark_tag}"));
+
+        let joined = extract_content(
+            &mut doc,
+            &ExtractOptions {
+                revisions: join_rev,
+                ..ExtractOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(joined.blocks.len(), 1, "mark={mark_tag} joined={joined:?}");
+        let Block::List(list) = &joined.blocks[0] else {
+            panic!("expected list for {mark_tag}: {joined:?}");
+        };
+        assert!(list.ordered);
+        assert_eq!(
+            list.items.len(),
+            1,
+            "expected 1 merged item for {mark_tag}: {list:?}"
+        );
+        assert_eq!(list.items[0].content, vec![Inline::text("FirstSecond")]);
+
+        for rev in [split_rev, Revisions::Current] {
+            let split = extract_content(
+                &mut doc,
+                &ExtractOptions {
+                    revisions: rev,
+                    ..ExtractOptions::default()
+                },
+            )
+            .unwrap();
+            let Block::List(list) = &split.blocks[0] else {
+                panic!("expected list");
+            };
+            assert_eq!(list.items.len(), 2, "expected 2 items under {rev:?}");
+        }
+    }
+}
+
+#[test]
+fn r2_p1_6_inline_custom_xml_in_cell_triggers_table_keep() {
+    let mut doc = template();
+    let main = doc.main_part().to_string();
+    {
+        let tree = doc.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        let tbl = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:tc><w:p><w:customXml w:element="item"><w:r><w:t>inside</w:t></w:r></w:customXml></w:p></w:tc></w:tr></w:tbl>"#;
+        let nodes = tree.parse_fragment(tbl, &[("w", ns::W)]).unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut doc, "inline-custom-xml cell source");
+
+    let extracted = extract_content(&mut doc, &ExtractOptions::default()).unwrap();
+    assert_eq!(
+        extracted.blocks,
+        vec![Block::Keep { id: "#0".into() }],
+        "table with inline customXml in cell must be kept"
+    );
+
+    let mut out = template();
+    write_to_document(
+        &mut out,
+        Some(&mut doc),
+        &extracted,
+        &WriteOptions::default(),
+    )
+    .unwrap();
+    assert_xsd_valid(&mut out, "inline-custom-xml cell output");
+    let out_main = out.main_part().to_string();
+    let out_xml = String::from_utf8(out.xml(&out_main).unwrap().to_bytes()).unwrap();
+    assert!(
+        out_xml.contains("customXml"),
+        "customXml lost on keep: {out_xml}"
+    );
+}
+
+#[test]
+fn r2_p2_7_unsupported_math_in_cell_triggers_table_keep() {
+    const M_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let mut doc = template();
+    let main = doc.main_part().to_string();
+    {
+        let tree = doc.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        let tbl = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:tc><w:p><m:oMath><m:limLow><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>x→0</m:t></m:r></m:lim></m:limLow></m:oMath></w:p></w:tc></w:tr></w:tbl>"#;
+        let nodes = tree
+            .parse_fragment(tbl, &[("w", ns::W), ("m", M_NS)])
+            .unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut doc, "unsupported-cell-math source");
+
+    let extracted = extract_content(&mut doc, &ExtractOptions::default()).unwrap();
+    assert_eq!(
+        extracted.blocks,
+        vec![Block::Keep { id: "#0".into() }],
+        "table with unsupported m:limLow math must be kept"
+    );
+    let typ = to_typst(&extracted, None);
+    assert!(
+        typ.contains("#keep(\"#0\")"),
+        "expected #keep in Typst: {typ}"
+    );
+    assert!(!typ.contains("[$$]"), "empty equation emitted: {typ}");
 }

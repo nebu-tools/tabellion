@@ -178,6 +178,7 @@ fn list(depth: u32) -> BoxedStrategy<List> {
             .prop_map(|content| ListItem {
                 content,
                 list: None,
+                extra_lists: vec![],
             })
             .boxed()
     } else {
@@ -185,6 +186,7 @@ fn list(depth: u32) -> BoxedStrategy<List> {
             .prop_map(|(content, l)| ListItem {
                 content,
                 list: l.map(Box::new),
+                extra_lists: vec![],
             })
             .boxed()
     };
@@ -279,6 +281,7 @@ fn table(captioned: bool) -> impl Strategy<Value = Table> {
                             items: vec![ListItem {
                                 content: vec![Inline::text("in a cell")],
                                 list: None,
+                                extra_lists: vec![],
                             }],
                         }));
                     }

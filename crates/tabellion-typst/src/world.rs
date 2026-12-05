@@ -125,8 +125,18 @@ static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
                 ))
                 .expect("valid style marker label"),
             );
+            let end_marker = typst_library::introspection::MetadataElem::new(
+                typst_library::foundations::Value::None,
+            )
+            .pack()
+            .labelled(
+                typst_library::foundations::Label::new(typst_utils::PicoStr::intern(
+                    "tabellion-style-end",
+                ))
+                .expect("valid style end marker label"),
+            );
             Ok(typst_library::foundations::Value::Content(
-                typst_library::foundations::Content::sequence([marker, body]),
+                typst_library::foundations::Content::sequence([marker, body, end_marker]),
             ))
         }),
         name: "styled",

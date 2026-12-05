@@ -134,7 +134,7 @@ pub fn compare(
         report.format_changes = ctx.format_changes;
     }
 
-    pkg.apply_pending(&mut old_doc, &mut out_doc, &new_main)?;
+    pkg.apply_pending(&mut old_doc, &mut out_doc, &new_main, &mut ids, None)?;
 
     Ok((out_doc, report))
 }

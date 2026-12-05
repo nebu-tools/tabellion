@@ -4,11 +4,14 @@
 //! with full package-aware relationship/media/style/note/namespace import and
 //! collision-safe ID remapping.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::content::{Block, Content};
 use crate::view::{BlockId, Locator};
-use crate::writer::compare_pkg::{PkgBridge, collect_root_ignorable, merge_root_ignorable};
+use crate::writer::compare_pkg::{
+    KeepIdState, PkgBridge, collect_root_ignorable, collect_story_parts, is_revision_id_elem,
+    merge_root_ignorable, remap_bookmark_refs,
+};
 use crate::writer::ids::Ids;
 use crate::writer::{Inserted, Place, WriteOptions};
 use crate::xml::{NodeId, NodeKind, Tree};
@@ -34,134 +37,106 @@ fn is_ignorable_office_ext_ns(ns: &str) -> bool {
         || ns.starts_with("http://schemas.microsoft.com/office/word/2023/")
 }
 
-/// Returns true for elements whose `w:id` attribute is a Word revision ID.
-fn is_revision_id_elem(ns: Option<&str>, local: &str) -> bool {
-    (ns == Some(W)
-        && (matches!(
-            local,
-            "ins"
-                | "del"
-                | "moveFrom"
-                | "moveTo"
-                | "cellIns"
-                | "cellDel"
-                | "cellMerge"
-                | "moveFromRangeStart"
-                | "moveFromRangeEnd"
-                | "moveToRangeStart"
-                | "moveToRangeEnd"
-        ) || local.ends_with("Change")
-            || local.starts_with("customXml")))
-        || (ns == Some(W14_NS) && matches!(local, "conflictIns" | "conflictDel"))
+/// Pre-resolved bookmark pairing and remapping across all selected kept blocks
+/// in output order. Supports bookmarks spanning multiple kept blocks, distinct
+/// instance mappings for repeated selections, and clean handling of partially
+/// selected ranges (unmatched ends are omitted; unclosed starts are closed
+/// immediately after their kept block).
+struct BookmarkPlan {
+    start_allocs: HashMap<(usize, NodeId), (String, Option<String>)>,
+    end_allocs: HashMap<(usize, NodeId), String>,
+    unclosed_after_block: HashMap<usize, Vec<String>>,
+    block_renamed: Vec<HashMap<String, String>>,
 }
 
-/// Document-wide ID state for kept blocks so bookmarks, content-control IDs,
-/// paragraph IDs, drawing IDs, and revision IDs never collide with generated
-/// content or with repeated `#keep` instances.
-struct KeepIdState {
-    used_bookmark_ids: HashSet<String>,
-    used_bookmark_names: HashSet<String>,
-    used_sdt_ids: HashSet<i32>,
-    next_sdt_id: i32,
-}
+impl BookmarkPlan {
+    fn build(
+        src_tree: &Tree,
+        keep_nodes: &[NodeId],
+        keep_state: &mut KeepIdState,
+        ids: &mut Ids,
+    ) -> Result<Self, Error> {
+        let mut start_allocs: HashMap<(usize, NodeId), (String, Option<String>)> = HashMap::new();
+        let mut end_allocs: HashMap<(usize, NodeId), String> = HashMap::new();
+        let mut unclosed_after_block: HashMap<usize, Vec<String>> = HashMap::new();
+        let mut block_renamed: Vec<HashMap<String, String>> = Vec::with_capacity(keep_nodes.len());
 
-impl KeepIdState {
-    fn collect(tree: &Tree) -> Result<Self, Error> {
-        let mut used_bookmark_ids = HashSet::new();
-        let mut used_bookmark_names = HashSet::new();
-        let mut used_sdt_ids = HashSet::new();
-        let mut max_sdt_id: i32 = 1;
+        // Maps source bookmark id -> (opening keep_idx, allocated new_id).
+        let mut open: HashMap<String, (usize, String)> = HashMap::new();
+        // Latest renamed bookmark mapping across earlier kept blocks.
+        let mut latest_renamed: HashMap<String, String> = HashMap::new();
 
-        for n in tree.descendants(tree.root_element())? {
-            let Some(name) = tree.name(n)? else { continue };
-            if name.namespace != Some(W) {
-                continue;
+        for (keep_idx, &root) in keep_nodes.iter().enumerate() {
+            let mut local_renamed: HashMap<String, String> = HashMap::new();
+            let nodes: Vec<NodeId> = std::iter::once(root)
+                .chain(src_tree.descendants(root)?)
+                .collect();
+            for n in nodes {
+                let Some(name) = src_tree.name(n)? else {
+                    continue;
+                };
+                if name.namespace != Some(W) {
+                    continue;
+                }
+                if name.local == "bookmarkStart" {
+                    let old_id = src_tree
+                        .attribute(n, Some(W), "id")?
+                        .map(|v| v.into_owned())
+                        .unwrap_or_default();
+                    let old_name = src_tree
+                        .attribute(n, Some(W), "name")?
+                        .map(|v| v.into_owned());
+                    // If a previous start with the same source id was never closed
+                    // before this new start, close that previous start after its block.
+                    if let Some((prev_idx, prev_new_id)) = open.remove(&old_id) {
+                        unclosed_after_block
+                            .entry(prev_idx)
+                            .or_default()
+                            .push(prev_new_id);
+                    }
+                    let new_id = keep_state.alloc_bookmark_id(&old_id, ids);
+                    let new_name = old_name.as_deref().map(|nm| {
+                        let mapped = keep_state.alloc_bookmark_name(nm);
+                        if mapped != nm {
+                            local_renamed.insert(nm.to_string(), mapped.clone());
+                            latest_renamed.insert(nm.to_string(), mapped.clone());
+                        }
+                        mapped
+                    });
+                    open.insert(old_id, (keep_idx, new_id.clone()));
+                    start_allocs.insert((keep_idx, n), (new_id, new_name));
+                } else if name.local == "bookmarkEnd" {
+                    let old_id = src_tree
+                        .attribute(n, Some(W), "id")?
+                        .map(|v| v.into_owned())
+                        .unwrap_or_default();
+                    if let Some((_, mapped_id)) = open.remove(&old_id) {
+                        end_allocs.insert((keep_idx, n), mapped_id);
+                    }
+                }
             }
-            if name.local == "bookmarkStart" {
-                if let Some(id) = tree.attribute(n, Some(W), "id")? {
-                    used_bookmark_ids.insert(id.into_owned());
-                }
-                if let Some(bm) = tree.attribute(n, Some(W), "name")? {
-                    used_bookmark_names.insert(bm.into_owned());
-                }
-            } else if name.local == "sdtPr"
-                && let Some(id_el) = tree.child(n, Some(W), "id")?
-                && let Some(val) = tree.attribute(id_el, Some(W), "val")?
-                && let Ok(v) = val.trim().parse::<i32>()
-            {
-                used_sdt_ids.insert(v);
-                if v > max_sdt_id {
-                    max_sdt_id = v;
-                }
-            }
+            let mut effective = latest_renamed.clone();
+            effective.extend(local_renamed);
+            block_renamed.push(effective);
+        }
+
+        // Any still-open bookmarkStart had its bookmarkEnd outside the kept
+        // selection: close it immediately after its opening kept block so
+        // every emitted bookmarkStart has a valid matching bookmarkEnd.
+        for (_, (open_idx, new_id)) in open {
+            unclosed_after_block
+                .entry(open_idx)
+                .or_default()
+                .push(new_id);
         }
 
         Ok(Self {
-            used_bookmark_ids,
-            used_bookmark_names,
-            used_sdt_ids,
-            next_sdt_id: max_sdt_id.saturating_add(1).max(1),
+            start_allocs,
+            end_allocs,
+            unclosed_after_block,
+            block_renamed,
         })
     }
-
-    fn alloc_bookmark_id(&mut self, old_id: &str, ids: &mut Ids) -> String {
-        if !old_id.is_empty() && self.used_bookmark_ids.insert(old_id.to_string()) {
-            return old_id.to_string();
-        }
-        loop {
-            let fresh = ids.bookmark().to_string();
-            if self.used_bookmark_ids.insert(fresh.clone()) {
-                return fresh;
-            }
-        }
-    }
-
-    fn alloc_bookmark_name(&mut self, old_name: &str) -> String {
-        if self.used_bookmark_names.insert(old_name.to_string()) {
-            return old_name.to_string();
-        }
-        let mut k = 1u32;
-        loop {
-            let suffix = format!("_keep{k}");
-            let max_prefix = 40usize.saturating_sub(suffix.len());
-            let prefix: String = old_name.chars().take(max_prefix).collect();
-            let cand = format!("{prefix}{suffix}");
-            if self.used_bookmark_names.insert(cand.clone()) {
-                return cand;
-            }
-            k += 1;
-        }
-    }
-
-    fn alloc_sdt_id(&mut self, old_val: &str) -> String {
-        if let Ok(v) = old_val.trim().parse::<i32>()
-            && self.used_sdt_ids.insert(v)
-        {
-            if v >= self.next_sdt_id {
-                self.next_sdt_id = v.saturating_add(1).max(1);
-            }
-            return old_val.to_string();
-        }
-        loop {
-            let v = self.next_sdt_id;
-            self.next_sdt_id = self.next_sdt_id.wrapping_add(1);
-            if self.next_sdt_id <= 0 {
-                self.next_sdt_id = 1;
-            }
-            if v > 0 && self.used_sdt_ids.insert(v) {
-                return v.to_string();
-            }
-        }
-    }
-}
-
-/// Per-kept-block instance state for pairing `bookmarkStart`/`bookmarkEnd` and
-/// remapping internal `REF`/`PAGEREF`/`HYPERLINK` targets when a bookmark name
-/// had to be disambiguated.
-#[derive(Default)]
-struct InstanceState {
-    active_bookmarks: HashMap<String, String>,
-    renamed_bookmarks: HashMap<String, String>,
 }
 
 /// Writes `content` into `template`, replacing its existing body blocks while
@@ -264,7 +239,9 @@ pub fn write_to_document(
         let src_main = src.main_part().to_string();
 
         let seed = seed_from_sha(&template.sha256());
-        let mut ids = Ids::collect(template, std::slice::from_ref(&tpl_main), seed)?;
+        let story_parts = collect_story_parts(template, &tpl_main)?;
+        let mut ids = Ids::collect(template, &story_parts, seed)?;
+        let mut keep_state = KeepIdState::collect_parts(template, &story_parts)?;
         let mut pkg = PkgBridge::new(src, template, &src_main, &tpl_main, &mut ids)?;
 
         let mut imported_nodes: Vec<NodeId> = Vec::with_capacity(sentinel_nodes.len());
@@ -275,30 +252,41 @@ pub fn write_to_document(
                 .into_iter()
                 .map(|(p, u)| (u, p))
                 .collect();
-            let mut keep_state = KeepIdState::collect(tpl_tree)?;
+            let bm_plan = BookmarkPlan::build(src_tree, &keep_nodes, &mut keep_state, &mut ids)?;
             let mut needed_ignorable: Vec<(String, String)> = Vec::new();
 
-            for (&src_node, &sentinel) in keep_nodes.iter().zip(sentinel_nodes.iter()) {
-                let mut inst = InstanceState::default();
+            for (keep_idx, (&src_node, &sentinel)) in
+                keep_nodes.iter().zip(sentinel_nodes.iter()).enumerate()
+            {
                 let Some(imported) = import_kept_node(
                     src_tree,
                     tpl_tree,
                     src_node,
                     None,
+                    keep_idx,
+                    &bm_plan,
                     &mut pkg,
                     &mut ids,
                     &mut keep_state,
-                    &mut inst,
                     &src_ignorable,
                     &mut needed_ignorable,
                 )?
                 else {
                     return Err(Error::Invalid("failed to import kept block".into()));
                 };
-                if !inst.renamed_bookmarks.is_empty() {
-                    remap_bookmark_refs(tpl_tree, imported, &inst.renamed_bookmarks)?;
+                if let Some(renamed) = bm_plan.block_renamed.get(keep_idx)
+                    && !renamed.is_empty()
+                {
+                    remap_bookmark_refs(tpl_tree, imported, renamed)?;
                 }
                 tpl_tree.insert_before(sentinel, imported)?;
+                if let Some(unclosed) = bm_plan.unclosed_after_block.get(&keep_idx) {
+                    for mapped_id in unclosed {
+                        let end_el = tpl_tree.create_element(Some(W), "w:bookmarkEnd")?;
+                        tpl_tree.set_attribute(end_el, Some(W), "w:id", mapped_id)?;
+                        tpl_tree.insert_before(sentinel, end_el)?;
+                    }
+                }
                 tpl_tree.detach(sentinel)?;
                 imported_nodes.push(imported);
             }
@@ -307,7 +295,7 @@ pub fn write_to_document(
                 merge_root_ignorable(tpl_tree, &needed_ignorable)?;
             }
         }
-        pkg.apply_pending(src, template, &tpl_main)?;
+        pkg.apply_pending(src, template, &tpl_main, &mut ids, Some(&mut keep_state))?;
         aggregated.nodes.push(imported_nodes);
     }
 
@@ -372,10 +360,11 @@ fn import_kept_node(
     dst_tree: &mut Tree,
     src: NodeId,
     parent_w_local: Option<&str>,
+    keep_idx: usize,
+    bm_plan: &BookmarkPlan,
     pkg: &mut PkgBridge,
     ids: &mut Ids,
     keep_state: &mut KeepIdState,
-    inst: &mut InstanceState,
     src_ignorable: &HashMap<String, String>,
     needed_ignorable: &mut Vec<(String, String)>,
 ) -> Result<Option<NodeId>, Error> {
@@ -392,38 +381,22 @@ fn import_kept_node(
             };
             if name.namespace == Some(W) {
                 if name.local == "bookmarkEnd" {
-                    let old_id = src_tree
-                        .attribute(src, Some(W), "id")?
-                        .map(|v| v.into_owned())
-                        .unwrap_or_default();
-                    let Some(mapped_id) = inst.active_bookmarks.remove(&old_id) else {
+                    let Some(mapped_id) = bm_plan.end_allocs.get(&(keep_idx, src)) else {
                         return Ok(None);
                     };
                     let dst = dst_tree.create_element(Some(W), "w:bookmarkEnd")?;
-                    dst_tree.set_attribute(dst, Some(W), "w:id", &mapped_id)?;
+                    dst_tree.set_attribute(dst, Some(W), "w:id", mapped_id)?;
                     return Ok(Some(dst));
                 }
                 if name.local == "bookmarkStart" {
-                    let old_id = src_tree
-                        .attribute(src, Some(W), "id")?
-                        .map(|v| v.into_owned())
-                        .unwrap_or_default();
-                    let old_name = src_tree
-                        .attribute(src, Some(W), "name")?
-                        .map(|v| v.into_owned());
-                    let new_id = keep_state.alloc_bookmark_id(&old_id, ids);
-                    inst.active_bookmarks.insert(old_id, new_id.clone());
-                    let new_name = old_name.as_deref().map(|n| {
-                        let mapped = keep_state.alloc_bookmark_name(n);
-                        if mapped != n {
-                            inst.renamed_bookmarks.insert(n.to_string(), mapped.clone());
-                        }
-                        mapped
-                    });
+                    let Some((new_id, new_name)) = bm_plan.start_allocs.get(&(keep_idx, src))
+                    else {
+                        return Ok(None);
+                    };
                     let dst = dst_tree.create_element(Some(W), "w:bookmarkStart")?;
-                    dst_tree.set_attribute(dst, Some(W), "w:id", &new_id)?;
+                    dst_tree.set_attribute(dst, Some(W), "w:id", new_id)?;
                     if let Some(nn) = new_name {
-                        dst_tree.set_attribute(dst, Some(W), "w:name", &nn)?;
+                        dst_tree.set_attribute(dst, Some(W), "w:name", nn)?;
                     }
                     for attr in src_tree.attributes(src)? {
                         if attr.name.namespace == Some(W)
@@ -484,10 +457,11 @@ fn import_kept_node(
                                 dst_tree,
                                 ch,
                                 parent_w_local,
+                                keep_idx,
+                                bm_plan,
                                 pkg,
                                 ids,
                                 keep_state,
-                                inst,
                                 src_ignorable,
                                 needed_ignorable,
                             );
@@ -559,10 +533,13 @@ fn import_kept_node(
                     continue;
                 }
 
-                // Remap drawing IDs (`wp:docPr/@id`, `pic:cNvPr/@id`, etc.).
+                // Remap colliding drawing IDs (`wp:docPr/@id`, `pic:cNvPr/@id`, etc.).
                 if is_drawing_id_elem && attr.name.namespace.is_none() && attr.name.local == "id" {
-                    let fresh = ids.drawing().to_string();
-                    dst_tree.set_attribute(dst, attr.name.namespace, &aqname, &fresh)?;
+                    let final_val = match attr.value.trim().parse::<u64>() {
+                        Ok(v) if ids.reserve_drawing(v) => attr.value.into_owned(),
+                        _ => ids.drawing().to_string(),
+                    };
+                    dst_tree.set_attribute(dst, attr.name.namespace, &aqname, &final_val)?;
                     continue;
                 }
 
@@ -628,10 +605,11 @@ fn import_kept_node(
                     dst_tree,
                     ch,
                     next_parent,
+                    keep_idx,
+                    bm_plan,
                     pkg,
                     ids,
                     keep_state,
-                    inst,
                     src_ignorable,
                     needed_ignorable,
                 )? {
@@ -661,95 +639,6 @@ fn record_ignorable_if_needed(
     if !needed.iter().any(|(_, u)| u == ns_uri) {
         needed.push((pref.to_string(), ns_uri.to_string()));
     }
-}
-
-/// Remaps internal bookmark targets (`w:hyperlink/@w:anchor`, `w:fldSimple/@w:instr`,
-/// and `w:instrText`) inside an imported kept subtree when bookmarks in that
-/// subtree were renamed to avoid collisions.
-fn remap_bookmark_refs(
-    tree: &mut Tree,
-    root: NodeId,
-    renamed: &HashMap<String, String>,
-) -> Result<(), Error> {
-    let nodes: Vec<NodeId> = std::iter::once(root)
-        .chain(tree.descendants(root)?)
-        .collect();
-    for n in nodes {
-        let Some(name) = tree.name(n)? else { continue };
-        if name.namespace != Some(W) {
-            continue;
-        }
-        match name.local {
-            "hyperlink" => {
-                if let Some(anchor) = tree
-                    .attribute(n, Some(W), "anchor")?
-                    .map(|v| v.into_owned())
-                    && let Some(new_name) = renamed.get(&anchor)
-                {
-                    tree.set_attribute(n, Some(W), "w:anchor", new_name)?;
-                }
-            }
-            "fldSimple" => {
-                if let Some(instr) = tree.attribute(n, Some(W), "instr")?.map(|v| v.into_owned())
-                    && let Some(updated) = rewrite_field_instr(&instr, renamed)
-                {
-                    tree.set_attribute(n, Some(W), "w:instr", &updated)?;
-                }
-            }
-            "instrText" => {
-                let kids: Vec<NodeId> = tree.children(n)?.collect();
-                for k in kids {
-                    if tree.kind(k)? == NodeKind::Text
-                        && let Some(txt) = tree.text(k)?.map(|v| v.into_owned())
-                        && let Some(updated) = rewrite_field_instr(&txt, renamed)
-                    {
-                        tree.set_text(k, &updated)?;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn rewrite_field_instr(instr: &str, renamed: &HashMap<String, String>) -> Option<String> {
-    let mut out = instr.to_string();
-    let mut changed = false;
-    for (old, new) in renamed {
-        // Replace whole-token occurrences of `old` (bounded by whitespace, quotes, or edges).
-        let bytes = out.as_bytes();
-        let old_bytes = old.as_bytes();
-        if old_bytes.is_empty() {
-            continue;
-        }
-        let mut res = String::with_capacity(out.len());
-        let mut i = 0usize;
-        let mut matched_any = false;
-        while i < bytes.len() {
-            if bytes[i..].starts_with(old_bytes) {
-                let before_ok =
-                    i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n');
-                let after = i + old_bytes.len();
-                let after_ok = after == bytes.len()
-                    || matches!(bytes[after], b' ' | b'\t' | b'"' | b'\'' | b'\r' | b'\n');
-                if before_ok && after_ok {
-                    res.push_str(new);
-                    i = after;
-                    matched_any = true;
-                    continue;
-                }
-            }
-            let ch = out[i..].chars().next().unwrap();
-            res.push(ch);
-            i += ch.len_utf8();
-        }
-        if matched_any {
-            out = res;
-            changed = true;
-        }
-    }
-    changed.then_some(out)
 }
 
 fn attr_qname(name: &crate::xml::Name<'_>) -> String {

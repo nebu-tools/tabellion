@@ -164,7 +164,7 @@ fn emit_list(list: &List, indent: usize, pack: Option<&Pack>, out: &mut String) 
         out.push_str(marker);
         emit_inlines(&item.content, pack, out);
         out.push('\n');
-        if let Some(sub) = &item.list {
+        for sub in item.sub_lists() {
             emit_list(sub, indent + 1, pack, out);
         }
     }

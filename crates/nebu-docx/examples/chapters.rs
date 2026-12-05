@@ -63,6 +63,7 @@ fn chapters(n: usize) -> Vec<Block> {
                 .map(|t| ListItem {
                     content: vec![Inline::text(t)],
                     list: None,
+                    extra_lists: vec![],
                 })
                 .collect(),
         }));
