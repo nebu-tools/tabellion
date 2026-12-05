@@ -8,7 +8,8 @@ use std::path::{Component, Path, PathBuf};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::view::{Block, StoryKind, Style, StyleKind, Styles};
+use crate::view::locate::Place as LocatePlace;
+use crate::view::{Block, BlockKind, Locator, StoryKind, Style, StyleKind, Styles, Views};
 use crate::writer::{Captions, Role, Roles};
 use crate::{Document, Error};
 
@@ -595,7 +596,15 @@ impl Pack {
             source,
         })?;
         let mut pack = Pack::from_str_toml(&text)?;
-        pack.base_dir = path.parent().map(Path::to_path_buf);
+        pack.base_dir = path.parent().map(|p| {
+            if p.as_os_str().is_empty() {
+                PathBuf::from(".")
+            } else {
+                p.to_path_buf()
+            }
+        });
+        // Verify symlink confinement for [blocks].file immediately on load.
+        let _ = pack.blocks_file()?;
         Ok(pack)
     }
 
@@ -953,8 +962,85 @@ impl Pack {
         Ok(None)
     }
 
+    /// Returns `true` if `block` matches any `[[kind]]` with `heading = true`.
+    pub fn is_heading_kind(&self, block: &Block, styles: &Styles) -> Result<bool, Error> {
+        for kind in &self.kinds {
+            if kind.heading && kind.matches(block, styles)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Returns the name of the first `[[kind]]` with `fill = true` matching
+    /// `block`, if any.
+    pub fn fill_kind_for(&self, block: &Block, styles: &Styles) -> Result<Option<String>, Error> {
+        for kind in &self.kinds {
+            if kind.fill && kind.matches(block, styles)? {
+                return Ok(Some(kind.name.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Locates a block in `views`, honoring pack `[[kind]]` flags:
+    /// - `heading = true` kinds participate in `heading:` locators.
+    /// - `fill = true` kinds participate in `placeholder:` slot locators.
+    pub fn locate<'a>(&self, views: &'a Views, locator: &Locator) -> Result<&'a Block, Error> {
+        let blocks = views.blocks();
+        let styles = views.styles();
+        let mut found: Vec<usize> = match &locator.0 {
+            LocatePlace::Heading(text) => {
+                let mut matches = Vec::new();
+                for (i, b) in blocks.iter().enumerate() {
+                    if b.text.trim() == text
+                        && (b.level.is_some() || self.is_heading_kind(b, styles)?)
+                    {
+                        matches.push(i);
+                    }
+                }
+                matches
+            }
+            LocatePlace::Placeholder(name) => {
+                let mark = format!("{{{{{name}}}}}");
+                let mut matches = Vec::new();
+                for (i, b) in blocks.iter().enumerate() {
+                    let standard = b.kind == BlockKind::Paragraph && b.text.contains(&mark);
+                    let custom_fill = !standard
+                        && self.fill_kind_for(b, styles)?.is_some()
+                        && fill_slot_matches(&b.text, name, &mark);
+                    if standard || custom_fill {
+                        matches.push(i);
+                    }
+                }
+                matches
+            }
+            _ => return views.locate(locator),
+        };
+        found.sort_unstable();
+        found.dedup();
+        match found.as_slice() {
+            [one] => Ok(&blocks[*one]),
+            [] => Err(Error::Invalid(format!("no block matches {locator}"))),
+            many => {
+                let ids: Vec<String> = many
+                    .iter()
+                    .take(10)
+                    .map(|&i| blocks[i].id.to_string())
+                    .collect();
+                let more = if many.len() > 10 { ", …" } else { "" };
+                Err(Error::Invalid(format!(
+                    "{} blocks match {locator}: {}{more}",
+                    many.len(),
+                    ids.join(", ")
+                )))
+            }
+        }
+    }
+
     /// Runs the pack's `[checks]` (`placeholders` and `example_text`) across
-    /// all visible stories except comments.
+    /// all visible stories except comments, plus any unfilled `[[kind]]` blocks
+    /// marked `fill = true`.
     pub fn run_checks(&self, doc: &mut Document) -> Result<Vec<CheckFinding>, Error> {
         let placeholder_res: Vec<(&String, Regex)> = self
             .checks
@@ -976,7 +1062,8 @@ impl Pack {
                     .map_err(|e| Error::Invalid(format!("invalid check pattern {p:?}: {e}")))
             })
             .collect::<Result<_, _>>()?;
-        if placeholder_res.is_empty() && example_res.is_empty() {
+        let has_fill_kinds = self.kinds.iter().any(|k| k.fill);
+        if placeholder_res.is_empty() && example_res.is_empty() && !has_fill_kinds {
             return Ok(Vec::new());
         }
         let views = doc.views()?;
@@ -1016,11 +1103,25 @@ impl Pack {
                 }
             }
         }
+        if has_fill_kinds {
+            let styles = views.styles();
+            for block in views.blocks() {
+                if let Some(kind_name) = self.fill_kind_for(block, styles)? {
+                    findings.push(CheckFinding {
+                        kind: "fill",
+                        pattern: kind_name,
+                        location: block.id.to_string(),
+                        matched: block.text.trim().to_string(),
+                    });
+                }
+            }
+        }
         Ok(findings)
     }
 
     /// Resolves the path to the `[blocks]` Typst file, if configured,
-    /// confined to `base_dir`.
+    /// confined to `base_dir` (refusing symlinks or paths that escape the pack
+    /// directory).
     pub fn blocks_file(&self) -> Result<Option<PathBuf>, Error> {
         let Some(blocks) = &self.blocks else {
             return Ok(None);
@@ -1030,6 +1131,75 @@ impl Pack {
                 "cannot resolve pack blocks.file without a pack directory".into(),
             ));
         };
-        Ok(Some(base.join(&blocks.file)))
+        let root = std::fs::canonicalize(base).map_err(|source| Error::Io {
+            action: "resolve",
+            path: base.clone(),
+            source,
+        })?;
+        // Walk each path component to catch symlinks (including intermediate
+        // directory symlinks or dangling symlinks) escaping the pack directory.
+        let mut cur = base.clone();
+        for comp in Path::new(&blocks.file).components() {
+            match comp {
+                Component::Normal(seg) => {
+                    cur.push(seg);
+                    if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+                        let resolved = std::fs::canonicalize(&cur).map_err(|_| {
+                            Error::Invalid(format!(
+                                "pack blocks.file {:?} escapes the pack directory or is a broken symlink",
+                                blocks.file
+                            ))
+                        })?;
+                        if !resolved.starts_with(&root) {
+                            return Err(Error::Invalid(format!(
+                                "pack blocks.file {:?} escapes the pack directory via symlink",
+                                blocks.file
+                            )));
+                        }
+                        if meta.file_type().is_symlink() && !resolved.starts_with(&root) {
+                            return Err(Error::Invalid(format!(
+                                "pack blocks.file {:?} escapes the pack directory via symlink",
+                                blocks.file
+                            )));
+                        }
+                    }
+                }
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(Error::Invalid(format!(
+                        "pack blocks.file {:?} must stay within the pack directory",
+                        blocks.file
+                    )));
+                }
+            }
+        }
+        let candidate = base.join(&blocks.file);
+        if candidate.exists() {
+            let resolved = std::fs::canonicalize(&candidate).map_err(|source| Error::Io {
+                action: "resolve",
+                path: candidate,
+                source,
+            })?;
+            if !resolved.starts_with(&root) {
+                return Err(Error::Invalid(format!(
+                    "pack blocks.file {:?} escapes the pack directory",
+                    blocks.file
+                )));
+            }
+            Ok(Some(resolved))
+        } else {
+            Ok(Some(root.join(&blocks.file)))
+        }
     }
+}
+
+fn fill_slot_matches(block_text: &str, name: &str, braces_mark: &str) -> bool {
+    let trimmed = block_text.trim();
+    if trimmed == name || trimmed.contains(braces_mark) {
+        return true;
+    }
+    let stripped = trimmed
+        .trim_matches(|c| matches!(c, '{' | '}' | '[' | ']' | '<' | '>'))
+        .trim();
+    stripped == name
 }

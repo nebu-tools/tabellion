@@ -15,7 +15,7 @@
 //! `crates/nebu-docx/schema/views.json` describes.
 
 mod collect;
-mod locate;
+pub(crate) mod locate;
 mod names;
 mod numbering;
 mod props;

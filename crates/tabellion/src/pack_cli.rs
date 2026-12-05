@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use nebu_docx::ops::{self, ApplyFile, ApplyOptions, TypstEvaluator};
 use nebu_docx::pack::{CheckFinding, Pack};
-use nebu_docx::{Content, Document, Error, Locator, Place, Track, WriteOptions};
+use nebu_docx::{Content, Document, Error, Locator, Place, ProtectionOptions, Track, WriteOptions};
 use serde::Serialize;
 
 use crate::bounded;
@@ -178,12 +178,31 @@ pub(crate) fn fill(args: FillArgs<'_>) -> Result<bool, String> {
             }
         };
         let loc = Locator::placeholder(slot).map_err(|e| e.to_string())?;
-        let node = doc
-            .views()
-            .map_err(|e| format!("{}: {e}", args.input.display()))?
-            .locate(&loc)
-            .map_err(|e| format!("{}: {e}", args.input.display()))?
-            .node;
+        let node = {
+            let views = doc
+                .views()
+                .map_err(|e| format!("{}: {e}", args.input.display()))?;
+            let block = match &pack {
+                Some(p) => p.locate(views, &loc),
+                None => views.locate(&loc),
+            }
+            .map_err(|e| format!("{}: {e}", args.input.display()))?;
+            if !args.allow_protected
+                && let Some(p) = &pack
+                && let Some(kind_name) = p
+                    .protected_kind_for(block, views.styles())
+                    .map_err(|e| format!("{}: {e}", args.input.display()))?
+            {
+                return Err(format!(
+                    "{}: {}",
+                    args.input.display(),
+                    Error::Protected {
+                        tag: format!("kind:{kind_name}")
+                    }
+                ));
+            }
+            block.node
+        };
         let mut opts = WriteOptions::for_content(&content, files_dir);
         opts.track = track.clone();
         opts.allow_protected = args.allow_protected;
@@ -205,8 +224,15 @@ pub(crate) fn fill(args: FillArgs<'_>) -> Result<bool, String> {
     }
 
     // 3. Recompute non-layout fields.
+    let field_opts = ProtectionOptions {
+        allow_protected: args.allow_protected,
+        protected_prefixes: pack
+            .as_ref()
+            .map(|p| p.protect.prefixes.clone())
+            .unwrap_or_default(),
+    };
     let fields_updated = doc
-        .update_fields()
+        .update_fields_with_options(&field_opts)
         .map_err(|e| format!("{}: {e}", args.input.display()))?;
 
     // 4. Run pack [checks].

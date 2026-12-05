@@ -42,7 +42,7 @@ pub use content::{Content, ContentLimits};
 pub use document::{Document, Relationship, Target};
 pub use pack::Pack;
 pub use view::*;
-pub use writer::protect::{DEFAULT_PROTECTED_PREFIXES, is_protected_tag};
+pub use writer::protect::{DEFAULT_PROTECTED_PREFIXES, ProtectionOptions, is_protected_tag};
 pub use writer::revise;
 pub use writer::{
     Captions, EditSession, Inserted, Place, Role, RoleSource, Roles, TableStyle, Track,

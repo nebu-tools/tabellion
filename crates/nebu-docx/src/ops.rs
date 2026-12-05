@@ -5,7 +5,7 @@
 //! boundary rule is checked, and if any operation fails the document is
 //! restored to its exact starting state.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::content::{Block as ContentBlock, Content};
 use crate::pack::{CheckFinding, FieldPart, Pack};
-use crate::view::{BlockId, BlockKind, Inline, Locator, StoryKind};
-use crate::writer::protect;
+use crate::view::{Block, BlockId, BlockKind, Inline, Locator, StoryKind, Views};
+use crate::writer::protect::{self, ProtectionOptions};
 use crate::writer::revise::{self, ReplaceOptions};
 use crate::xml::{NodeId, Tree};
 use crate::{Document, Error, Place, Track, WriteOptions, ns};
@@ -603,7 +603,10 @@ fn apply_inner(
             }
             Operation::UpdateFields {} => {
                 let changed = doc
-                    .update_fields()
+                    .update_fields_with_options(&ProtectionOptions {
+                        allow_protected,
+                        protected_prefixes: protected_prefixes.to_vec(),
+                    })
                     .map_err(|e| op_err(index, "update_fields", e))?;
                 OpReport {
                     index,
@@ -752,21 +755,82 @@ fn check_foreign_revisions(tree: &Tree, node: NodeId, track: Option<&Track>) -> 
     Ok(())
 }
 
+/// Checks whether `fld_char` lies inside deleted content, `mc:Fallback`, or a
+/// nested text box relative to `scope`, so it does not count toward story-level
+/// complex field depth.
+fn fld_char_excluded(tree: &Tree, scope: NodeId, fld_char: NodeId) -> Result<bool, Error> {
+    const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    let mut cur = tree.parent(fld_char)?;
+    while let Some(a) = cur {
+        if a == scope {
+            break;
+        }
+        if tree.is(a, Some(W), "del")?
+            || tree.is(a, Some(W), "moveFrom")?
+            || tree.is(a, Some(W), "txbxContent")?
+            || tree.is(a, Some(MC), "Fallback")?
+        {
+            return Ok(true);
+        }
+        cur = tree.parent(a)?;
+    }
+    Ok(false)
+}
+
+/// Finds the enclosing story container (`w:body`, `w:txbxContent`, or root) for `node`.
+fn story_scope(tree: &Tree, node: NodeId) -> Result<NodeId, Error> {
+    let mut cur = tree.parent(node)?;
+    while let Some(a) = cur {
+        if tree.is(a, Some(W), "body")? || tree.is(a, Some(W), "txbxContent")? {
+            return Ok(a);
+        }
+        cur = tree.parent(a)?;
+    }
+    Ok(tree.root_element())
+}
+
 /// Checks structural boundaries on a block before replacing or deleting it:
-/// no section break, no cutting through an unclosed field.
+/// no section break (on the block or any descendant), no cutting through an
+/// open multi-paragraph field.
 fn check_block_boundaries(tree: &Tree, node: NodeId) -> Result<(), Error> {
-    if tree.is(node, Some(W), "p")?
-        && let Some(ppr) = tree.child(node, Some(W), "pPr")?
-        && tree.child(ppr, Some(W), "sectPr")?.is_some()
-    {
+    if tree.is(node, Some(W), "sectPr")? {
         return Err(Error::Invalid(
-            "the paragraph ends a section; editing it would remove the section break".into(),
+            "the block is a section break; editing it would remove the section break".into(),
         ));
     }
-    // Check if the block contains an unmatched fldChar begin/end (cutting through a multi-paragraph field).
+    for d in tree.descendants(node)? {
+        if tree.is(d, Some(W), "sectPr")? {
+            return Err(Error::Invalid(
+                "the block contains a section break; editing it would remove the section break"
+                    .into(),
+            ));
+        }
+    }
+    // Seed complex field depth from the containing story so a middle paragraph
+    // of a multi-paragraph field (with no fldChar of its own) is caught too.
+    let scope = story_scope(tree, node)?;
+    let mut entry_depth = 0i32;
+    for d in tree.descendants(scope)? {
+        if d == node {
+            break;
+        }
+        if tree.is(d, Some(W), "fldChar")? && !fld_char_excluded(tree, scope, d)? {
+            match tree.attribute(d, Some(W), "fldCharType")?.as_deref() {
+                Some("begin") => entry_depth += 1,
+                Some("end") => entry_depth = (entry_depth - 1).max(0),
+                _ => {}
+            }
+        }
+    }
+    if entry_depth > 0 {
+        return Err(Error::Invalid(
+            "cannot cut through a field that began in an earlier block".into(),
+        ));
+    }
+    // Check if the block itself contains an unmatched fldChar begin/end.
     let mut depth = 0i32;
     for d in tree.descendants(node)? {
-        if tree.is(d, Some(W), "fldChar")? {
+        if tree.is(d, Some(W), "fldChar")? && !fld_char_excluded(tree, node, d)? {
             match tree.attribute(d, Some(W), "fldCharType")?.as_deref() {
                 Some("begin") => depth += 1,
                 Some("end") => {
@@ -789,6 +853,18 @@ fn check_block_boundaries(tree: &Tree, node: NodeId) -> Result<(), Error> {
     Ok(())
 }
 
+/// Locates a block using pack kind rules (`heading`, `fill`) when a pack is present.
+fn locate_block<'a>(
+    views: &'a Views,
+    loc: &Locator,
+    pack: Option<&Pack>,
+) -> Result<&'a Block, Error> {
+    match pack {
+        Some(p) => p.locate(views, loc),
+        None => views.locate(loc),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn exec_replace(
     doc: &mut Document,
@@ -802,7 +878,7 @@ fn exec_replace(
     typst: &dyn TypstEvaluator,
 ) -> Result<usize, Error> {
     let loc = target.to_locator()?;
-    let node = doc.views()?.locate(&loc)?.node;
+    let node = locate_block(doc.views()?, &loc, pack)?.node;
     check_pack_kind_protection(doc, node, pack, allow_protected)?;
     let main = doc.main_part().to_string();
     {
@@ -851,15 +927,15 @@ fn exec_insert(
     }
     let place = if let Some(b) = before {
         let loc = b.to_locator()?;
-        let node = doc.views()?.locate(&loc)?.node;
+        let node = locate_block(doc.views()?, &loc, pack)?.node;
         Place::Before(node)
     } else if let Some(a) = after {
         let loc = a.to_locator()?;
-        let node = doc.views()?.locate(&loc)?.node;
+        let node = locate_block(doc.views()?, &loc, pack)?.node;
         Place::After(node)
     } else if let Some(p) = at {
         let loc = p.to_locator()?;
-        let node = doc.views()?.locate(&loc)?.node;
+        let node = locate_block(doc.views()?, &loc, pack)?.node;
         check_pack_kind_protection(doc, node, pack, allow_protected)?;
         let main = doc.main_part().to_string();
         {
@@ -895,7 +971,7 @@ fn exec_delete(
     protected_prefixes: &[String],
 ) -> Result<usize, Error> {
     let loc = target.to_locator()?;
-    let node = doc.views()?.locate(&loc)?.node;
+    let node = locate_block(doc.views()?, &loc, pack)?.node;
     check_pack_kind_protection(doc, node, pack, allow_protected)?;
     let main = doc.main_part().to_string();
     {
@@ -929,7 +1005,7 @@ fn exec_replace_text(
         let loc = target.to_locator()?;
         let (block_id, block_node) = {
             let views = doc.views()?;
-            let block = views.locate(&loc)?;
+            let block = locate_block(views, &loc, pack)?;
             (block.id, block.node)
         };
         check_pack_kind_protection(doc, block_node, pack, allow_protected)?;
@@ -1049,7 +1125,7 @@ fn exec_set_cells(
     let loc = target.to_locator()?;
     let tbl_node = {
         let views = doc.views()?;
-        let block = views.locate(&loc)?;
+        let block = locate_block(views, &loc, pack)?;
         if block.kind != BlockKind::Table {
             return Err(Error::Invalid(format!("target {loc} is not a table")));
         }
@@ -1307,7 +1383,7 @@ fn exec_set_caption(
                     ))
                 })?
         } else {
-            let block = views.locate(&loc)?;
+            let block = locate_block(views, &loc, pack)?;
             if block.kind == BlockKind::Paragraph && has_seq(block.id) {
                 block.node
             } else if block.kind == BlockKind::Table {
@@ -1358,7 +1434,7 @@ fn exec_set_caption(
         protected_prefixes: protected_prefixes.to_vec(),
     };
     if !old_text.is_empty() {
-        revise::replace_in_paragraph_with_options(
+        revise::replace_after_last_field_in_paragraph_with_options(
             doc,
             caption_para,
             old_text,
@@ -1451,7 +1527,7 @@ fn exec_replace_image(
     let loc = target.to_locator()?;
     let (para_node, img_index) = {
         let views = doc.views()?;
-        let block = views.locate(&loc)?;
+        let block = locate_block(views, &loc, pack)?;
         let img = block.content.iter().find_map(|inl| match inl {
             Inline::Drawing { image, .. } => *image,
             _ => None,
@@ -1494,7 +1570,14 @@ fn exec_replace_image(
         path,
         source,
     })?;
-    doc.replace_image(&part, bytes)?;
+    doc.replace_image_with_options(
+        &part,
+        bytes,
+        &ProtectionOptions {
+            allow_protected,
+            protected_prefixes: protected_prefixes.to_vec(),
+        },
+    )?;
     Ok(1)
 }
 
@@ -1553,8 +1636,19 @@ fn fill_one_field(
         FieldPart::Footers,
     ]);
 
-    let paras: Vec<(NodeId, String)> = {
+    let (paras, protected_kind_paras): (Vec<(NodeId, String)>, HashMap<NodeId, String>) = {
         let views = doc.views()?;
+        let styles = views.styles();
+        let mut protected_blocks: HashMap<BlockId, String> = HashMap::new();
+        if !replace_opts.allow_protected
+            && let Some(pack) = pack
+        {
+            for block in views.blocks() {
+                if let Some(kind_name) = pack.protected_kind_for(block, styles)? {
+                    protected_blocks.insert(block.id, kind_name);
+                }
+            }
+        }
         let first_heading_idx = views
             .blocks()
             .iter()
@@ -1570,10 +1664,10 @@ fn fill_one_field(
         } else {
             HashSet::new()
         };
-        views
-            .paragraphs()
-            .iter()
-            .filter(|p| match p.location.story {
+        let mut paras = Vec::new();
+        let mut prot_paras = HashMap::new();
+        for p in views.paragraphs() {
+            let keep = match p.location.story {
                 StoryKind::Main => {
                     parts.contains(&FieldPart::Body)
                         || (parts.contains(&FieldPart::Cover)
@@ -1585,15 +1679,33 @@ fn fill_one_field(
                 StoryKind::Header => parts.contains(&FieldPart::Headers),
                 StoryKind::Footer => parts.contains(&FieldPart::Footers),
                 StoryKind::Footnote | StoryKind::Endnote | StoryKind::Comment => false,
-            })
-            .map(|p| (p.node, p.text.clone()))
-            .collect()
+            };
+            if keep {
+                if p.location.story == StoryKind::Main
+                    && let Some(bid) = p.location.block
+                    && let Some(kind_name) = protected_blocks.get(&bid)
+                {
+                    prot_paras.insert(p.node, kind_name.clone());
+                }
+                paras.push((p.node, p.text.clone()));
+            }
+        }
+        (paras, prot_paras)
     };
     let para_nodes: Vec<NodeId> = paras.iter().map(|(n, _)| *n).collect();
 
     if let Some(spec) = field_spec {
         let mut count = 0usize;
         if let Some(lit) = &spec.placeholder {
+            for (node, text) in &paras {
+                if text.contains(lit.as_str())
+                    && let Some(kind_name) = protected_kind_paras.get(node)
+                {
+                    return Err(Error::Protected {
+                        tag: format!("kind:{kind_name}"),
+                    });
+                }
+            }
             let report = revise::replace_all_with_options(
                 doc,
                 &para_nodes,
@@ -1611,33 +1723,40 @@ fn fill_one_field(
             let re = Regex::new(pat).map_err(|e| {
                 Error::Invalid(format!("pack field {key:?} invalid pattern {pat:?}: {e}"))
             })?;
-            let mut matched_literals: Vec<String> = Vec::new();
-            for (_, text) in &paras {
-                for m in re.find_iter(text) {
-                    let s = m.as_str().to_string();
-                    if !s.is_empty() && !matched_literals.contains(&s) {
-                        matched_literals.push(s);
-                    }
+            for (node, text) in &paras {
+                if re.find(text).is_some_and(|m| !m.as_str().is_empty())
+                    && let Some(kind_name) = protected_kind_paras.get(node)
+                {
+                    return Err(Error::Protected {
+                        tag: format!("kind:{kind_name}"),
+                    });
                 }
             }
-            for lit in matched_literals {
-                let report = revise::replace_all_with_options(
-                    doc,
-                    &para_nodes,
-                    &lit,
-                    value,
-                    track,
-                    replace_opts,
-                )?;
-                if let Some((_, err)) = report.refused.into_iter().next() {
-                    return Err(err);
-                }
-                count += report.replaced.into_iter().map(|(_, n)| n).sum::<usize>();
+            let report = revise::replace_all_regex_with_options(
+                doc,
+                &para_nodes,
+                &re,
+                value,
+                track,
+                replace_opts,
+            )?;
+            if let Some((_, err)) = report.refused.into_iter().next() {
+                return Err(err);
             }
+            count += report.replaced.into_iter().map(|(_, n)| n).sum::<usize>();
         }
         Ok(count)
     } else {
         let lit = format!("{{{{{key}}}}}");
+        for (node, text) in &paras {
+            if text.contains(lit.as_str())
+                && let Some(kind_name) = protected_kind_paras.get(node)
+            {
+                return Err(Error::Protected {
+                    tag: format!("kind:{kind_name}"),
+                });
+            }
+        }
         let report =
             revise::replace_all_with_options(doc, &para_nodes, &lit, value, track, replace_opts)?;
         if let Some((_, err)) = report.refused.into_iter().next() {

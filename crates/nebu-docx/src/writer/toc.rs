@@ -209,6 +209,8 @@ pub(crate) fn update_tocs(
     styles: &Styles,
     list_contexts: &HashMap<NodeId, ComputedList>,
     default_tab_twips: i64,
+    allow_protected: bool,
+    protected_prefixes: &[String],
 ) -> Result<usize, Error> {
     let tocs = {
         let t = doc.xml(main)?;
@@ -261,6 +263,12 @@ pub(crate) fn update_tocs(
     let mut changed = 0usize;
 
     for toc in tocs {
+        if !allow_protected {
+            let t = doc.xml(main)?;
+            if toc_is_protected(t, &toc, protected_prefixes)? {
+                continue;
+            }
+        }
         let (existing, cached_pages_by_anchor, cached_pages_by_text, existing_tab_pos) = {
             let t = doc.xml(main)?;
             read_existing_toc(t, &toc)?
@@ -329,6 +337,12 @@ pub(crate) fn update_tocs(
         //    record them as inserted so later TOCs reuse them safely.
         for e in &new_entries {
             if e.needs_bookmark && (toc.spec.hyperlinks || toc.spec.show_page(e.level)) {
+                if !allow_protected
+                    && super::protect::protected_ancestor(t, e.target_para, protected_prefixes)?
+                        .is_some()
+                {
+                    continue;
+                }
                 insert_toc_bookmark(t, e.target_para, next_bm_id, &e.anchor)?;
                 next_bm_id = next_bm_id.saturating_add(1);
                 inserted_anchors.insert(e.target_para, e.anchor.clone());
@@ -341,6 +355,28 @@ pub(crate) fn update_tocs(
     }
 
     Ok(changed)
+}
+
+fn toc_is_protected(
+    t: &Tree,
+    toc: &TocField,
+    protected_prefixes: &[String],
+) -> Result<bool, Error> {
+    if super::protect::protected_ancestor(t, toc.container, protected_prefixes)?.is_some()
+        || super::protect::protected_ancestor(t, toc.start_p, protected_prefixes)?.is_some()
+        || super::protect::protected_ancestor(t, toc.end_p, protected_prefixes)?.is_some()
+        || super::protect::protected_ancestor(t, toc.end_run, protected_prefixes)?.is_some()
+    {
+        return Ok(true);
+    }
+    for &p in &toc.paragraphs {
+        if super::protect::protected_ancestor(t, p, protected_prefixes)?.is_some()
+            || super::protect::protected_in_subtree(t, p, protected_prefixes)?.is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn toc_matches(existing: &[ExistingEntry], new_entries: &[NewEntry]) -> bool {

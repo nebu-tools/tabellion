@@ -9,7 +9,10 @@ use nebu_docx::content::{Block as ContentBlock, Inline as ContentInline};
 use nebu_docx::ops::{self, ApplyFile, ApplyOptions, NoTypst};
 use nebu_docx::pack::Pack;
 use nebu_docx::revise::{self, ReplaceOptions};
-use nebu_docx::{Document, Error, Locator, Place, Revisions, TextOptions, Track, WriteOptions, ns};
+use nebu_docx::{
+    Document, Error, Locator, Place, ProtectionOptions, Revisions, TextOptions, Track,
+    WriteOptions, ns,
+};
 
 fn sample_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples")
@@ -539,4 +542,464 @@ fn apply_enforces_sha256_for_index_ids_and_atomic_rollback_on_failure() {
     .unwrap_err();
     assert!(matches!(err, Error::ForeignRevision { ref authors } if authors == &["Alice"]));
     assert_eq!(doc.to_bytes().unwrap(), with_alice);
+}
+
+#[test]
+fn fill_fields_enforces_protected_pack_kinds() {
+    let mut doc = open_sample();
+    let pack = Pack::from_str_toml(
+        r#"
+[pack]
+name = "prot-fill"
+version = "0.1.0"
+
+[[kind]]
+name = "locked_author"
+pattern = '\{\{author\}\}'
+protect = true
+
+[fields.author]
+placeholder = "{{author}}"
+parts = ["body"]
+"#,
+    )
+    .unwrap();
+    let before = doc.to_bytes().unwrap();
+
+    let err = ops::fill_fields(
+        &mut doc,
+        &[("author".into(), "Blocked".into())],
+        Some(&pack),
+        None,
+        false,
+    )
+    .unwrap_err();
+    match err {
+        Error::Protected { tag } => assert_eq!(tag, "kind:locked_author"),
+        other => panic!("expected Error::Protected, got {other:?}"),
+    }
+    assert_eq!(doc.to_bytes().unwrap(), before);
+
+    // Succeeds when allow_protected is true.
+    let n = ops::fill_fields(
+        &mut doc,
+        &[("author".into(), "Allowed".into())],
+        Some(&pack),
+        None,
+        true,
+    )
+    .unwrap();
+    assert_eq!(n, 1);
+    let text = plain_text(&mut doc, Revisions::Accepted);
+    assert!(text.contains("Allowed"), "{text}");
+}
+
+#[test]
+fn update_fields_skips_fields_inside_protected_controls() {
+    let mut doc = open_sample();
+    append_body_xml(
+        &mut doc,
+        concat!(
+            r#"<w:sdt><w:sdtPr><w:tag w:val="siglum:bibliography"/></w:sdtPr>"#,
+            r#"<w:sdtContent><w:p>"#,
+            r#"<w:fldSimple w:instr=" SEQ Protected \* ARABIC "><w:r><w:t>999</w:t></w:r></w:fldSimple>"#,
+            r#"</w:p></w:sdtContent></w:sdt>"#,
+        ),
+    );
+    let before = doc.to_bytes().unwrap();
+
+    // Direct Document::update_fields skips the protected field and leaves bytes unchanged.
+    assert_eq!(doc.update_fields().unwrap(), 0);
+    assert_eq!(doc.to_bytes().unwrap(), before);
+    assert!(plain_text(&mut doc, Revisions::Accepted).contains("999"));
+
+    // apply with default protection also leaves it unchanged.
+    let op: ApplyFile =
+        serde_json::from_str(r#"{"track": false, "operations": [{"op": "update_fields"}]}"#)
+            .unwrap();
+    let rep = ops::apply(
+        &mut doc,
+        &op,
+        &ApplyOptions {
+            base_dir: None,
+            pack: None,
+            typst: &NoTypst,
+        },
+    )
+    .unwrap();
+    assert_eq!(rep.operations[0].changed, 0);
+    assert_eq!(doc.to_bytes().unwrap(), before);
+
+    // apply with allow_protected: true updates the field to 1.
+    let op_allow: ApplyFile = serde_json::from_str(
+        r#"{"track": false, "allow_protected": true, "operations": [{"op": "update_fields"}]}"#,
+    )
+    .unwrap();
+    let rep_allow = ops::apply(
+        &mut doc,
+        &op_allow,
+        &ApplyOptions {
+            base_dir: None,
+            pack: None,
+            typst: &NoTypst,
+        },
+    )
+    .unwrap();
+    assert_eq!(rep_allow.operations[0].changed, 1);
+    let text = plain_text(&mut doc, Revisions::Accepted);
+    assert!(!text.contains("999"), "{text}");
+    assert_eq!(
+        support::xsd::validate_docx(&doc.to_bytes().unwrap()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn apply_refuses_deleting_nested_sectpr_and_middle_field_paragraph() {
+    // 1. Block control holding a nested paragraph with w:sectPr.
+    let mut doc = open_sample();
+    append_body_xml(
+        &mut doc,
+        concat!(
+            r#"<w:sdt><w:sdtContent>"#,
+            r#"<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>Section break inside sdt</w:t></w:r></w:p>"#,
+            r#"</w:sdtContent></w:sdt>"#,
+        ),
+    );
+    let before = doc.to_bytes().unwrap();
+
+    for track in [false, true] {
+        let json = format!(
+            r#"{{"author": "A", "track": {track}, "operations": [{{"op": "delete", "target": {{"text": "Section break inside sdt"}}}}]}}"#
+        );
+        let apply_file: ApplyFile = serde_json::from_str(&json).unwrap();
+        let err = ops::apply(
+            &mut doc,
+            &apply_file,
+            &ApplyOptions {
+                base_dir: None,
+                pack: None,
+                typst: &NoTypst,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("section break"), "{err}");
+        assert_eq!(doc.to_bytes().unwrap(), before);
+    }
+
+    // 2. Middle paragraph of a three-paragraph complex field.
+    let mut doc2 = open_sample();
+    append_body_xml(
+        &mut doc2,
+        concat!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> QUOTE "a" </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Field start</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>Middle field paragraph</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>Field end</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        ),
+    );
+    let before2 = doc2.to_bytes().unwrap();
+
+    for op_json in [
+        r#"{"track": false, "operations": [{"op": "delete", "target": {"text": "Middle field paragraph"}}]}"#,
+        r#"{"track": false, "operations": [{"op": "replace", "target": {"text": "Middle field paragraph"}, "content": {"text": "New"}}]}"#,
+    ] {
+        let apply_file: ApplyFile = serde_json::from_str(op_json).unwrap();
+        let err = ops::apply(
+            &mut doc2,
+            &apply_file,
+            &ApplyOptions {
+                base_dir: None,
+                pack: None,
+                typst: &NoTypst,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("field"), "{err}");
+        assert_eq!(doc2.to_bytes().unwrap(), before2);
+    }
+}
+
+#[test]
+fn document_replace_image_enforces_default_protection() {
+    let mut doc = open_sample();
+    let survey_bytes = std::fs::read(sample_dir().join("survey.json")).unwrap();
+    let survey = nebu_docx::Content::from_json(&survey_bytes).unwrap();
+    let slot = doc
+        .views()
+        .unwrap()
+        .locate(&Locator::placeholder("results").unwrap())
+        .unwrap()
+        .node;
+    let w_opts = WriteOptions::for_content(&survey, Some(sample_dir()));
+    doc.insert(Place::Replace(slot), &survey.blocks, &w_opts)
+        .unwrap();
+
+    let (img_part, fig_node) = {
+        let views = doc.views().unwrap();
+        let block = views.locate(&Locator::label("fig-wren").unwrap()).unwrap();
+        let idx = block
+            .content
+            .iter()
+            .find_map(|inl| match inl {
+                nebu_docx::Inline::Drawing { image, .. } => *image,
+                _ => None,
+            })
+            .expect("figure drawing");
+        let part = views.images()[idx].part.clone().expect("embedded part");
+        (part, block.node)
+    };
+    let png_bytes = doc.read_part(&img_part).unwrap();
+
+    // Wrap the figure's drawing run inside a protected inline content control.
+    {
+        let main = doc.main_part().to_string();
+        let tree = doc.xml(&main).unwrap();
+        let drawing_run = tree
+            .elements(fig_node)
+            .unwrap()
+            .find(|&n| tree.is(n, Some(ns::W), "r").unwrap())
+            .expect("drawing run");
+        let sdt = tree
+            .parse_fragment(
+                r#"<w:sdt><w:sdtPr><w:tag w:val="siglum:cite:image"/></w:sdtPr><w:sdtContent/></w:sdt>"#,
+                &[("w", ns::W)],
+            )
+            .unwrap()[0];
+        let content = tree.child(sdt, Some(ns::W), "sdtContent").unwrap().unwrap();
+        tree.insert_before(drawing_run, sdt).unwrap();
+        tree.detach(drawing_run).unwrap();
+        tree.append(content, drawing_run).unwrap();
+    }
+    let before = doc.to_bytes().unwrap();
+
+    // Direct Document::replace_image refuses by default.
+    let err = doc.replace_image(&img_part, png_bytes.clone()).unwrap_err();
+    match err {
+        Error::Protected { tag } => assert_eq!(tag, "siglum:cite:image"),
+        other => panic!("expected Error::Protected, got {other:?}"),
+    }
+    assert_eq!(doc.to_bytes().unwrap(), before);
+
+    // Explicit allow_protected succeeds.
+    doc.replace_image_with_options(
+        &img_part,
+        png_bytes,
+        &ProtectionOptions {
+            allow_protected: true,
+            protected_prefixes: Vec::new(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn set_caption_only_replaces_text_after_seq_field() {
+    let mut doc = open_sample();
+    append_body_xml(
+        &mut doc,
+        concat!(
+            r#"<w:p>"#,
+            r#"<w:r><w:t xml:space="preserve">Figure </w:t></w:r>"#,
+            r#"<w:fldSimple w:instr=" SEQ Figure \* ARABIC "><w:r><w:t>1</w:t></w:r></w:fldSimple>"#,
+            r#"<w:r><w:t>: Figure</w:t></w:r>"#,
+            r#"</w:p>"#,
+        ),
+    );
+    let apply_file: ApplyFile = serde_json::from_str(
+        r#"{
+            "author": "Editor",
+            "track": true,
+            "operations": [
+                {"op": "set_caption", "target": {"text": "Figure 1: Figure"}, "caption": "Updated"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let rep = ops::apply(
+        &mut doc,
+        &apply_file,
+        &ApplyOptions {
+            base_dir: None,
+            pack: None,
+            typst: &NoTypst,
+        },
+    )
+    .unwrap();
+    assert_eq!(rep.operations[0].changed, 1);
+
+    let accepted = plain_text(&mut doc, Revisions::Accepted);
+    assert!(accepted.contains("Figure 1: Updated"), "{accepted}");
+    assert!(!accepted.contains("Updated 1: Updated"), "{accepted}");
+    assert_eq!(
+        support::xsd::validate_docx(&doc.to_bytes().unwrap()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn fill_fields_preserves_regex_anchors_per_paragraph() {
+    let mut doc = open_sample();
+    append_body_xml(
+        &mut doc,
+        concat!(
+            r#"<w:p><w:r><w:t>NAME</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>SURNAME</w:t></w:r></w:p>"#,
+        ),
+    );
+    let pack = Pack::from_str_toml(
+        r#"
+[pack]
+name = "anchored"
+version = "0.1.0"
+
+[fields.author]
+pattern = '^NAME$'
+parts = ["body"]
+"#,
+    )
+    .unwrap();
+
+    let count = ops::fill_fields(
+        &mut doc,
+        &[("author".into(), "VALUE".into())],
+        Some(&pack),
+        None,
+        false,
+    )
+    .unwrap();
+    assert_eq!(count, 1);
+
+    let text = plain_text(&mut doc, Revisions::Accepted);
+    assert!(text.lines().any(|l| l == "VALUE"), "{text}");
+    assert!(text.lines().any(|l| l == "SURNAME"), "{text}");
+    assert!(!text.contains("SURVALUE"), "{text}");
+    assert_eq!(
+        support::xsd::validate_docx(&doc.to_bytes().unwrap()),
+        Vec::<String>::new()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pack_blocks_file_refuses_symlinks_escaping_pack_dir() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pack_dir = dir.path().join("pack");
+    std::fs::create_dir_all(pack_dir.join("sub")).unwrap();
+    let outside = dir.path().join("outside.typ");
+    std::fs::write(&outside, "secret").unwrap();
+    let inside = pack_dir.join("sub/inside.typ");
+    std::fs::write(&inside, "safe").unwrap();
+
+    symlink(&outside, pack_dir.join("escape.typ")).unwrap();
+    symlink(&inside, pack_dir.join("ok.typ")).unwrap();
+
+    let bad_toml = pack_dir.join("bad.pack.toml");
+    std::fs::write(
+        &bad_toml,
+        "[pack]\nname = \"bad\"\nversion = \"0.1.0\"\n\n[blocks]\nfile = \"escape.typ\"\n",
+    )
+    .unwrap();
+    let err = Pack::from_file(&bad_toml).unwrap_err().to_string();
+    assert!(err.contains("escapes the pack directory"), "{err}");
+
+    let good_toml = pack_dir.join("good.pack.toml");
+    std::fs::write(
+        &good_toml,
+        "[pack]\nname = \"good\"\nversion = \"0.1.0\"\n\n[blocks]\nfile = \"ok.typ\"\n",
+    )
+    .unwrap();
+    let pack = Pack::from_file(&good_toml).unwrap();
+    let resolved = pack.blocks_file().unwrap().unwrap();
+    assert_eq!(resolved, std::fs::canonicalize(&inside).unwrap());
+}
+
+#[test]
+fn pack_kind_heading_and_fill_participate_in_locate_and_checks() {
+    let mut doc = open_sample();
+    let pack = Pack::from_file(sample_dir().join("report.pack.toml")).unwrap();
+
+    // 1. kind.heading = true lets {"heading": "Breeding bird survey"} match the Title block.
+    let apply_heading: ApplyFile = serde_json::from_str(
+        r#"{
+            "track": false,
+            "operations": [
+                {"op": "insert", "after": {"heading": "Breeding bird survey"}, "content": {"text": "Inserted after title."}}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let rep = ops::apply(
+        &mut doc,
+        &apply_heading,
+        &ApplyOptions {
+            base_dir: None,
+            pack: Some(&pack),
+            typst: &NoTypst,
+        },
+    )
+    .unwrap();
+    assert_eq!(rep.operations[0].changed, 1);
+    let text = plain_text(&mut doc, Revisions::Accepted);
+    assert!(text.contains("Inserted after title."), "{text}");
+
+    // 2. kind.fill = true participates in run_checks and placeholder slot location.
+    let mut doc2 = open_sample();
+    append_body_xml(&mut doc2, r#"<w:p><w:r><w:t>[SUMMARY]</w:t></w:r></w:p>"#);
+    let custom_pack = Pack::from_str_toml(
+        r#"
+[pack]
+name = "custom-fill"
+version = "0.1.0"
+
+[[kind]]
+name = "bracket_slot"
+pattern = '^\[[A-Z]+\]$'
+fill = true
+"#,
+    )
+    .unwrap();
+
+    let findings_before = custom_pack.run_checks(&mut doc2).unwrap();
+    assert!(
+        findings_before
+            .iter()
+            .any(|f| f.kind == "fill" && f.pattern == "bracket_slot" && f.matched == "[SUMMARY]"),
+        "{findings_before:?}"
+    );
+
+    let apply_fill: ApplyFile = serde_json::from_str(
+        r#"{
+            "track": false,
+            "operations": [
+                {"op": "insert", "at": {"placeholder": "SUMMARY"}, "content": {"text": "Filled custom slot."}}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let rep2 = ops::apply(
+        &mut doc2,
+        &apply_fill,
+        &ApplyOptions {
+            base_dir: None,
+            pack: Some(&custom_pack),
+            typst: &NoTypst,
+        },
+    )
+    .unwrap();
+    assert_eq!(rep2.operations[0].changed, 1);
+    let text2 = plain_text(&mut doc2, Revisions::Accepted);
+    assert!(text2.contains("Filled custom slot."), "{text2}");
+    assert!(!text2.contains("[SUMMARY]"), "{text2}");
+
+    let findings_after = custom_pack.run_checks(&mut doc2).unwrap();
+    assert!(
+        !findings_after.iter().any(|f| f.kind == "fill"),
+        "{findings_after:?}"
+    );
 }

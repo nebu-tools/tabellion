@@ -13,6 +13,15 @@ const W: &str = ns::W;
 /// Content-control tag prefixes protected by default, with or without a pack.
 pub const DEFAULT_PROTECTED_PREFIXES: &[&str] = &["siglum:cite:", "siglum:bibliography"];
 
+/// Options controlling content-control protection checks.
+#[derive(Debug, Clone, Default)]
+pub struct ProtectionOptions {
+    /// Allow editing inside protected content controls.
+    pub allow_protected: bool,
+    /// Extra protected content-control tag prefixes (in addition to defaults).
+    pub protected_prefixes: Vec<String>,
+}
+
 /// Returns `true` if `tag` starts with any default or extra protected prefix.
 pub fn is_protected_tag(tag: &str, extra_prefixes: &[String]) -> bool {
     DEFAULT_PROTECTED_PREFIXES

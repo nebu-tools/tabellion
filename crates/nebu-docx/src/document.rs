@@ -512,18 +512,90 @@ impl Document {
     /// Swaps the bytes of an image part for a new export of the same
     /// picture: PNG for PNG, JPEG for JPEG, and so on. The drawing keeps
     /// its placed size, and every reference to the part shows the new
-    /// bytes. Anything else is an error that names the part and both
-    /// kinds.
+    /// bytes. Refuses if any reference to the image sits inside a protected
+    /// content control (such as `siglum:cite:` or `siglum:bibliography`).
+    /// Anything else is an error that names the part and both kinds.
     pub fn replace_image(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), Error> {
+        self.replace_image_with_options(
+            name,
+            bytes,
+            &crate::writer::protect::ProtectionOptions::default(),
+        )
+    }
+
+    /// Like [`Document::replace_image`], with explicit protection options.
+    pub fn replace_image_with_options(
+        &mut self,
+        name: &str,
+        bytes: Vec<u8>,
+        opts: &crate::writer::protect::ProtectionOptions,
+    ) -> Result<(), Error> {
         let actual = self
             .package
             .find(name)
             .map(str::to_string)
             .ok_or_else(|| Error::MissingPart(name.to_string()))?;
+        if !opts.allow_protected {
+            self.check_image_protection(&actual, &opts.protected_prefixes)?;
+        }
         let old = self.content_type(&actual).unwrap_or_default();
         let limits = self.limits().clone();
         crate::writer::media::check_replacement(&actual, &old, &bytes, &limits)?;
         self.package.set_bytes(&actual, bytes);
+        Ok(())
+    }
+
+    /// Refuses if any drawing or VML picture referencing `image_part` sits
+    /// inside a protected content control in any story.
+    fn check_image_protection(
+        &mut self,
+        image_part: &str,
+        extra_prefixes: &[String],
+    ) -> Result<(), Error> {
+        const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        const VML: &str = "urn:schemas-microsoft-com:vml";
+
+        let stories = crate::writer::place::stories(self)?;
+        for (story_part, _) in stories {
+            let r_ids: std::collections::HashSet<String> = self
+                .relationships(&story_part)?
+                .into_iter()
+                .filter(|rel| {
+                    rel.part
+                        .as_deref()
+                        .is_some_and(|p| p.eq_ignore_ascii_case(image_part))
+                })
+                .map(|rel| rel.id)
+                .collect();
+            if r_ids.is_empty() {
+                continue;
+            }
+            let tree = self.xml(&story_part)?;
+            for id in tree.descendants(tree.root_element())? {
+                let is_blip = tree.is(id, Some(A), "blip")?
+                    || tree.name(id)?.is_some_and(|name| name.local == "svgBlip");
+                let is_vml = tree.is(id, Some(VML), "imagedata")?;
+                let matched = if is_blip {
+                    tree.attribute(id, Some(R), "embed")?
+                        .is_some_and(|v| r_ids.contains(v.as_ref()))
+                        || tree
+                            .attribute(id, Some(R), "link")?
+                            .is_some_and(|v| r_ids.contains(v.as_ref()))
+                } else if is_vml {
+                    tree.attribute(id, Some(R), "id")?
+                        .is_some_and(|v| r_ids.contains(v.as_ref()))
+                } else {
+                    false
+                };
+                if matched
+                    && let Some(tag) =
+                        crate::writer::protect::protected_ancestor(tree, id, extra_prefixes)?
+                {
+                    return Err(Error::Protected { tag });
+                }
+            }
+        }
         Ok(())
     }
 

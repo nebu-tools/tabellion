@@ -186,6 +186,30 @@ pub struct ReplaceOptions {
     pub protected_prefixes: Vec<String>,
 }
 
+/// Validates the replacement string and optional tracking metadata.
+fn validate_with(with: &str, rev: Option<&Track>) -> Result<(), Error> {
+    use crate::xml::chars::check_chars;
+    if let Some(c) = with
+        .chars()
+        .find(|c| *c == '\t' || *c == '\n' || *c == '\r')
+    {
+        return Err(Error::Invalid(format!(
+            "cannot replace across {c:?} in --with: tabs and line ends are not text a run holds"
+        )));
+    }
+    if let Err(e) = check_chars(with) {
+        return Err(Error::Invalid(format!("cannot use --with text: {e}")));
+    }
+    if let Some(rev) = rev {
+        for (flag, s) in [("author", &rev.author), ("date", &rev.date)] {
+            if let Err(e) = check_chars(s) {
+                return Err(Error::Invalid(format!("cannot use tracking {flag}: {e}")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Checks the replacement strings before a sweep: the find text must
 /// not be empty, and neither string may hold a tab, a line ending or a
 /// character XML cannot write. With a tracking author, the author and
@@ -257,7 +281,32 @@ pub fn replace_in_paragraph_with_options(
     // per-paragraph undo log already rolls back a failed match, and a
     // whole-package copy would blow the replacement time budget.
     validate(find, with, rev)?;
-    let mut report = replace_each(doc, &[para], find, with, rev, opts)?;
+    let mut report = replace_each(doc, &[para], &MatchMode::Literal(find), with, rev, opts)?;
+    if let Some((_, error)) = report.refused.pop() {
+        return Err(error);
+    }
+    Ok(report.replaced.pop().map(|(_, n)| n).unwrap_or(0))
+}
+
+/// Replaces `find` with `with` in `para`, considering only text after the
+/// last field in the paragraph.
+pub fn replace_after_last_field_in_paragraph_with_options(
+    doc: &mut Document,
+    para: NodeId,
+    find: &str,
+    with: &str,
+    rev: Option<&Track>,
+    opts: &ReplaceOptions,
+) -> Result<usize, Error> {
+    validate(find, with, rev)?;
+    let mut report = replace_each(
+        doc,
+        &[para],
+        &MatchMode::AfterLastField(find),
+        with,
+        rev,
+        opts,
+    )?;
     if let Some((_, error)) = report.refused.pop() {
         return Err(error);
     }
@@ -306,7 +355,7 @@ pub fn replace_all_with_options(
 ) -> Result<BatchReport, Error> {
     validate(find, with, rev)?;
     let backup = doc.snapshot();
-    match replace_each(doc, paras, find, with, rev, opts) {
+    match replace_each(doc, paras, &MatchMode::Literal(find), with, rev, opts) {
         Ok(report) => {
             if report.refused.is_empty() {
                 Ok(report)
@@ -322,12 +371,46 @@ pub fn replace_all_with_options(
     }
 }
 
+/// Like [`replace_all_with_options`], matching a regex against each
+/// paragraph's text so anchors and boundaries apply per paragraph.
+pub fn replace_all_regex_with_options(
+    doc: &mut Document,
+    paras: &[NodeId],
+    re: &regex::Regex,
+    with: &str,
+    rev: Option<&Track>,
+    opts: &ReplaceOptions,
+) -> Result<BatchReport, Error> {
+    validate_with(with, rev)?;
+    let backup = doc.snapshot();
+    match replace_each(doc, paras, &MatchMode::Regex(re), with, rev, opts) {
+        Ok(report) => {
+            if report.refused.is_empty() {
+                Ok(report)
+            } else {
+                doc.restore(backup);
+                Ok(report)
+            }
+        }
+        Err(error) => {
+            doc.restore(backup);
+            Err(error)
+        }
+    }
+}
+
+enum MatchMode<'a> {
+    Literal(&'a str),
+    AfterLastField(&'a str),
+    Regex(&'a regex::Regex),
+}
+
 /// The sweep itself: groups paragraphs by part, seeds every scope in
 /// one walk, and replaces right to left within each paragraph.
 fn replace_each(
     doc: &mut Document,
     paras: &[NodeId],
-    find: &str,
+    mode: &MatchMode<'_>,
     with: &str,
     rev: Option<&Track>,
     opts: &ReplaceOptions,
@@ -414,7 +497,7 @@ fn replace_each(
                 continue;
             };
             match replace_one(
-                doc, &part, scope, seed, para, find, with, rev, opts, &mut ids,
+                doc, &part, scope, seed, para, mode, with, rev, opts, &mut ids,
             ) {
                 Ok(n) => report.replaced.push((para, n)),
                 Err(e) => report.refused.push((para, e)),
@@ -434,7 +517,7 @@ fn replace_one(
     scope: NodeId,
     seed: i32,
     para: NodeId,
-    find: &str,
+    mode: &MatchMode<'_>,
     with: &str,
     rev: Option<&Track>,
     opts: &ReplaceOptions,
@@ -464,11 +547,36 @@ fn replace_one(
         pieces_of(tree, scope, seed, para, rev, opts)?
     };
     let haystack: String = pieces.iter().map(|p| p.text.as_str()).collect();
-    let mut matches = Vec::new();
-    let mut from = 0;
-    while let Some(at) = haystack[from..].find(find) {
-        matches.push(from + at);
-        from += at + find.len();
+    let mut matches: Vec<(usize, usize)> = Vec::new();
+    match mode {
+        MatchMode::Literal(find) => {
+            let mut from = 0;
+            while let Some(at) = haystack[from..].find(find) {
+                matches.push((from + at, find.len()));
+                from += at + find.len();
+            }
+        }
+        MatchMode::AfterLastField(find) => {
+            let mut after_field = 0usize;
+            for (i, piece) in pieces.iter().enumerate() {
+                if piece.blocked == Some("a field") {
+                    after_field = offsets[i] + piece.text.len();
+                }
+            }
+            let mut from = after_field;
+            while let Some(at) = haystack[from..].find(find) {
+                matches.push((from + at, find.len()));
+                from += at + find.len();
+            }
+        }
+        MatchMode::Regex(re) => {
+            for m in re.find_iter(&haystack) {
+                let s = m.as_str();
+                if !s.is_empty() {
+                    matches.push((m.start(), m.len()));
+                }
+            }
+        }
     }
     if matches.is_empty() {
         return Ok(0);
@@ -477,17 +585,8 @@ fn replace_one(
     // move: an edit never touches a field marker outside the paragraph.
     {
         let tree = doc.xml(part)?;
-        for start in &matches {
-            locate(
-                tree,
-                scope,
-                para,
-                &pieces,
-                &offsets,
-                *start,
-                find.len(),
-                rev,
-            )?;
+        for &(start, len) in &matches {
+            locate(tree, scope, para, &pieces, &offsets, start, len, rev)?;
         }
     }
     // One paragraph log rolls the paragraph back if a match fails:
@@ -515,20 +614,9 @@ fn replace_one(
     // Right to left, so an edit never moves an earlier match. Each match
     // walks the paragraph afresh, so every node and offset is current;
     // the undo log puts the document back if one fails.
-    for start in matches.into_iter().rev() {
+    for (start, len) in matches.into_iter().rev() {
         match apply_match(
-            doc,
-            part,
-            scope,
-            seed,
-            para,
-            start,
-            find.len(),
-            with,
-            rev,
-            opts,
-            ids,
-            &mut undo,
+            doc, part, scope, seed, para, start, len, with, rev, opts, ids, &mut undo,
         ) {
             Ok(()) => count += 1,
             Err(e) => {
