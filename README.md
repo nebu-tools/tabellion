@@ -319,7 +319,12 @@ the content as a tracked insertion.
 `tabellion fields IN OUT` recomputes `SEQ` and plain `REF` results.
 `tabellion tables FILE DIR` and `tabellion images FILE DIR` write each
 table as a CSV file and each embedded picture as a file. `tabellion accept IN OUT` and `tabellion reject IN OUT` settle tracked changes, of
-one `--author` or of all; `replace --author NAME` tracks its change. `tabellion bench FILE --find TEXT --with TEXT`
+one `--author` or of all; `replace --author NAME` tracks its change.
+`tabellion compare OLD NEW DIFF [--author A] [--date ISO8601] [--json]`
+aligns blocks by content, runs word-level diffs in changed paragraphs and
+table cells, and records formatting-only changes as `rPrChange` and
+`pPrChange`; untouched blocks of `NEW` keep their bytes.
+`tabellion bench FILE --find TEXT --with TEXT`
 times a replacement without writing anything.
 
 `tabellion fill IN OUT` fills a template's fields and content slots in one

@@ -42,6 +42,7 @@ pub use content::{Content, ContentLimits};
 pub use document::{Document, Relationship, Target};
 pub use pack::Pack;
 pub use view::*;
+pub use writer::compare::{CompareOptions, CompareReport, compare};
 pub use writer::protect::{DEFAULT_PROTECTED_PREFIXES, ProtectionOptions, is_protected_tag};
 pub use writer::revise;
 pub use writer::{

@@ -355,6 +355,28 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare two documents and write the new one with differences tracked.
+    ///
+    /// Aligns blocks by content, computes word-level diffs inside changed
+    /// paragraphs and table cells, and records formatting-only changes as
+    /// rPrChange and pPrChange. Untouched blocks of NEW keep their bytes.
+    Compare {
+        /// The original document.
+        old: PathBuf,
+        /// The revised document.
+        new: PathBuf,
+        /// Where to write the redlined document.
+        output: PathBuf,
+        /// Author name stamped on tracked changes (default: tabellion).
+        #[arg(long, value_name = "AUTHOR")]
+        author: Option<String>,
+        /// ISO-8601 UTC timestamp for tracked changes (default: current time).
+        #[arg(long, value_name = "ISO8601")]
+        date: Option<String>,
+        /// Print the summary as JSON for programs.
+        #[arg(long)]
+        json: bool,
+    },
     /// Open a document, save it unchanged, and compare the two files.
     ///
     /// Exits with 0 if OUT is IN byte for byte, and 1 if they differ.
@@ -1337,6 +1359,59 @@ fn numbered_name(base: &str, n: u32) -> String {
     }
 }
 
+fn compare_cmd(
+    old_path: &Path,
+    new_path: &Path,
+    output: &Path,
+    author: Option<&str>,
+    date: Option<&str>,
+    json: bool,
+) -> Result<bool, String> {
+    use nebu_docx::{CompareOptions, Track};
+    let old_doc = open(old_path)?;
+    let new_doc = open(new_path)?;
+    let author_name = author.unwrap_or("tabellion");
+    let track = match date {
+        Some(d) => Track {
+            author: author_name.to_string(),
+            date: d.to_string(),
+        },
+        None => Track::now(author_name),
+    };
+    let opts = CompareOptions { track };
+    let (out_doc, report) =
+        nebu_docx::compare(&old_doc, &new_doc, &opts).map_err(|e| e.to_string())?;
+    out_doc.save(output).map_err(|e| e.to_string())?;
+    if json {
+        let out = serde_json::json!({
+            "output": output.display().to_string(),
+            "author": author_name,
+            "blocks_unchanged": report.blocks_unchanged,
+            "blocks_changed": report.blocks_changed,
+            "blocks_inserted": report.blocks_inserted,
+            "blocks_deleted": report.blocks_deleted,
+            "format_changes": report.format_changes,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+    } else {
+        println!(
+            "{}: {} unchanged, {} changed, {} inserted, {} deleted, {} format {}",
+            output.display(),
+            report.blocks_unchanged,
+            report.blocks_changed,
+            report.blocks_inserted,
+            report.blocks_deleted,
+            report.format_changes,
+            if report.format_changes == 1 {
+                "change"
+            } else {
+                "changes"
+            }
+        );
+    }
+    Ok(true)
+}
+
 fn roundtrip(input: &Path, output: &Path) -> Result<bool, String> {
     let before =
         std::fs::read(input).map_err(|e| format!("cannot read {}: {e}", input.display()))?;
@@ -1587,6 +1662,14 @@ fn main() -> ExitCode {
                     },
                 })
             }
+            Command::Compare {
+                old,
+                new,
+                output,
+                author,
+                date,
+                json,
+            } => compare_cmd(old, new, output, author.as_deref(), date.as_deref(), *json),
             Command::Apply {
                 input,
                 ops,
