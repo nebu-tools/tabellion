@@ -1237,3 +1237,33 @@ fn huge_seq_and_format_switches_work_cleanly() {
         ]
     );
 }
+
+#[test]
+fn toc_inside_tracked_insertion_is_left_untouched() {
+    let mut doc = Document::from_bytes(support::sample()).unwrap();
+    let body_xml = r#"
+      <w:p>
+        <w:ins w:id="1" w:author="Wren Ashby" w:date="2026-06-30T09:00:00Z">
+          <w:r>
+            <w:fldChar w:fldCharType="begin"/>
+            <w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText>
+            <w:fldChar w:fldCharType="separate"/>
+            <w:t>STALE</w:t>
+            <w:fldChar w:fldCharType="end"/>
+          </w:r>
+        </w:ins>
+      </w:p>
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>First</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Second</w:t></w:r></w:p>
+    "#;
+    set_body(&mut doc, body_xml);
+    let before = doc.to_bytes().unwrap();
+    valid(&before);
+
+    assert_eq!(doc.update_fields().unwrap(), 0);
+    let after1 = doc.to_bytes().unwrap();
+    assert_eq!(after1, before);
+
+    assert_eq!(doc.update_fields().unwrap(), 0);
+    assert_eq!(doc.to_bytes().unwrap(), before);
+}

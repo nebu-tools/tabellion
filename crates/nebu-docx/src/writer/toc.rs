@@ -485,18 +485,28 @@ fn find_tocs(t: &Tree, body: NodeId) -> Result<Vec<TocField>, Error> {
                                         && let Some(spec) = TocSpec::parse(&a.code)
                                         && let Some(end_run) = t.parent(n)?
                                     {
-                                        out.push(TocField {
-                                            code: a.code,
-                                            spec,
-                                            container,
-                                            start_p: a.start_p,
-                                            end_p: p,
-                                            sep_run: a.sep.map(|(r, _)| r),
-                                            sep_mark: a.sep.map(|(_, m)| m),
-                                            end_run,
-                                            end_mark: n,
-                                            paragraphs: a.paragraphs,
-                                        });
+                                        // Only rebuild TOCs whose field boundary runs sit
+                                        // directly in their paragraphs (skip TOCs wrapped inside
+                                        // pending tracked revisions such as `<w:ins>`).
+                                        let sep_direct = match a.sep {
+                                            Some((r, _)) => t.parent(r)? == Some(a.start_p),
+                                            None => true,
+                                        };
+                                        let end_direct = t.parent(end_run)? == Some(p);
+                                        if sep_direct && end_direct {
+                                            out.push(TocField {
+                                                code: a.code,
+                                                spec,
+                                                container,
+                                                start_p: a.start_p,
+                                                end_p: p,
+                                                sep_run: a.sep.map(|(r, _)| r),
+                                                sep_mark: a.sep.map(|(_, m)| m),
+                                                end_run,
+                                                end_mark: n,
+                                                paragraphs: a.paragraphs,
+                                            });
+                                        }
                                     }
                                     depth = depth.saturating_sub(1);
                                 }
