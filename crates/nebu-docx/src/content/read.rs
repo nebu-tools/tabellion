@@ -10,8 +10,8 @@ use serde_json::{Map, Value};
 
 use super::{
     Align, Block, Border, Cell, CellBorders, Color, Content, Image, Inline, LineStyle, LinkTarget,
-    List, ListItem, Marks, Math, Padding, Row, RowLook, Source, Table, TableBorders, TableStyleDef,
-    VerticalAlign,
+    List, ListItem, Marks, Math, NumberAlign, Padding, Row, RowLook, Source, Table, TableBorders,
+    TableStyleDef, VerticalAlign,
 };
 use crate::Error;
 
@@ -555,8 +555,9 @@ fn align(v: &Value, p: &Path) -> Result<Align, Error> {
         "center" => Ok(Align::Center),
         "right" => Ok(Align::Right),
         "justify" => Ok(Align::Justify),
+        "decimal" => Ok(Align::Decimal),
         s => Err(p.err(format!(
-            "{s:?} is not an alignment; use left, center, right or justify"
+            "{s:?} is not an alignment; use left, center, right, justify or decimal"
         ))),
     }
 }
@@ -743,6 +744,18 @@ fn table_style(v: &Value, p: &Path) -> Result<TableStyleDef, Error> {
             .get("first_column")
             .map(|(v, p)| row_look(v, &p))
             .transpose()?,
+        numbers: match o.get("numbers") {
+            None => None,
+            Some((v, p)) => Some(match string(v, &p)?.as_str() {
+                "right" => NumberAlign::Right,
+                "decimal" => NumberAlign::Decimal,
+                s => {
+                    return Err(p.err(format!(
+                        "{s:?} is not a number alignment; use right or decimal"
+                    )));
+                }
+            }),
+        },
     };
     o.done()?;
     Ok(d)

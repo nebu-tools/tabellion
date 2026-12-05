@@ -955,6 +955,15 @@ impl std::fmt::Debug for Views {
     }
 }
 
+/// A paragraph that holds a picture and no text.
+fn is_picture(b: &Block) -> bool {
+    b.kind == BlockKind::Paragraph
+        && b.text.trim().is_empty()
+        && b.content
+            .iter()
+            .any(|c| matches!(c, super::Inline::Drawing { .. }))
+}
+
 impl Views {
     /// The top-level blocks of the body with ids, kinds, styles, levels,
     /// text and the content of paragraphs. No cost.
@@ -1029,6 +1038,55 @@ impl Views {
         &self.numbering
     }
 
+    /// The blocks a label spans, in order: a table's caption and the table,
+    /// a figure's picture and its caption, or the one labelled heading or
+    /// equation. The label is the name of the hidden bookmark
+    /// `_Ref_<label>`; a label that names nothing is [`Error::Invalid`],
+    /// which lists the labels the document has.
+    pub fn labelled(&self, label: &str) -> Result<Vec<&Block>, Error> {
+        let mark = format!("_Ref_{label}");
+        let found = self
+            .bookmarks
+            .iter()
+            .find(|b| b.name.eq_ignore_ascii_case(&mark))
+            .and_then(|b| b.location.block)
+            .and_then(|id| self.blocks.iter().position(|b| b.id == id));
+        let Some(i) = found else {
+            let mut labels: Vec<&str> = self
+                .bookmarks
+                .iter()
+                .filter_map(|b| b.name.strip_prefix("_Ref_"))
+                .collect();
+            labels.sort_unstable();
+            return Err(Error::Invalid(format!(
+                "no block has the label {label:?}; the labels are: {}",
+                if labels.is_empty() {
+                    "none".to_string()
+                } else {
+                    labels.join(", ")
+                }
+            )));
+        };
+        let blocks = &self.blocks;
+        let caption = &blocks[i];
+        let is_caption = caption.content.iter().any(|c| {
+            matches!(c, super::Inline::FieldStart { code, .. } if code.trim_start().to_ascii_uppercase().starts_with("SEQ"))
+        }) || self.fields.iter().any(|f| {
+            f.location.block == Some(caption.id) && f.code.trim_start().to_ascii_uppercase().starts_with("SEQ")
+        });
+        if is_caption {
+            if let Some(next) = blocks.get(i + 1)
+                && next.kind == BlockKind::Table
+            {
+                return Ok(vec![caption, next]);
+            }
+            if i > 0 && is_picture(&blocks[i - 1]) {
+                return Ok(vec![&blocks[i - 1], caption]);
+            }
+        }
+        Ok(vec![caption])
+    }
+
     /// The one block a locator names. A locator that matches no block or
     /// several gives [`Error::Invalid`], which names the candidates' ids.
     /// Costs one pass over the blocks.
@@ -1050,6 +1108,14 @@ impl Views {
             Wanted::Text(s) => (0..blocks.len())
                 .filter(|&i| blocks[i].text.contains(s.as_str()))
                 .collect(),
+            Wanted::Label(name) => {
+                let span = self.labelled(name)?;
+                return Ok(span
+                    .iter()
+                    .copied()
+                    .find(|b| b.kind == BlockKind::Table || is_picture(b))
+                    .unwrap_or(span[0]));
+            }
             Wanted::Bookmark(name) => {
                 let index: HashMap<BlockId, usize> =
                     blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();

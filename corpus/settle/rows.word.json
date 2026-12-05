@@ -1,0 +1,470 @@
+{
+    "file":  "rows.docx",
+    "opened":  true,
+    "error":  null,
+    "word_version":  "16.0 build 16.0.20326",
+    "as_opened":  {
+                      "paragraphs":  [
+                                         {
+                                             "text":  "Before.\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "Plain.\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "Inserted.\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "\r\u0007",
+                                             "in_table":  true
+                                         },
+                                         {
+                                             "text":  "After.\r",
+                                             "in_table":  false
+                                         }
+                                     ],
+                      "tables":  [
+                                     [
+                                         {
+                                             "row":  1,
+                                             "column":  1,
+                                             "text":  "Plain."
+                                         },
+                                         {
+                                             "row":  2,
+                                             "column":  1,
+                                             "text":  ""
+                                         },
+                                         {
+                                             "row":  3,
+                                             "column":  1,
+                                             "text":  ""
+                                         },
+                                         {
+                                             "row":  4,
+                                             "column":  1,
+                                             "text":  "Inserted."
+                                         }
+                                     ]
+                                 ],
+                      "revisions":  [
+                                        {
+                                            "type":  2,
+                                            "author":  "P. Tanager",
+                                            "text":  "Inserted, then deleted.\r\u0007\r\u0007"
+                                        },
+                                        {
+                                            "type":  1,
+                                            "author":  "A. Lark",
+                                            "text":  "\r\u0007\r\u0007"
+                                        },
+                                        {
+                                            "type":  2,
+                                            "author":  "A. Lark",
+                                            "text":  "Deleted.\r\u0007\r\u0007"
+                                        },
+                                        {
+                                            "type":  1,
+                                            "author":  "P. Tanager",
+                                            "text":  "Inserted.\r\u0007\r\u0007"
+                                        }
+                                    ]
+                  },
+    "settled":  [
+                    {
+                        "accept":  true,
+                        "author":  null,
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Before.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Plain.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Inserted.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "After.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Plain."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Inserted."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  null,
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Before.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Plain.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Deleted.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "After.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Plain."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Deleted."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  true,
+                        "author":  "A. Lark",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Before.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Plain.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Inserted.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "After.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Plain."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  ""
+                                                           },
+                                                           {
+                                                               "row":  3,
+                                                               "column":  1,
+                                                               "text":  "Inserted."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "Inserted, then deleted.\r\u0007\r\u0007"
+                                                          },
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "Inserted.\r\u0007\r\u0007"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  "A. Lark",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Before.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Plain.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Deleted.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Inserted.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "After.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Plain."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Deleted."
+                                                           },
+                                                           {
+                                                               "row":  3,
+                                                               "column":  1,
+                                                               "text":  "Inserted."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "Inserted.\r\u0007\r\u0007"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  true,
+                        "author":  "P. Tanager",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Before.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Plain.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Inserted.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "After.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Plain."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  ""
+                                                           },
+                                                           {
+                                                               "row":  3,
+                                                               "column":  1,
+                                                               "text":  "Inserted."
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "A. Lark",
+                                                              "text":  "Deleted.\r\u0007\r\u0007"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  "P. Tanager",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Before.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Plain.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "Inserted, then deleted.\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "\r\u0007",
+                                                               "in_table":  true
+                                                           },
+                                                           {
+                                                               "text":  "After.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+                                                       [
+                                                           {
+                                                               "row":  1,
+                                                               "column":  1,
+                                                               "text":  "Plain."
+                                                           },
+                                                           {
+                                                               "row":  2,
+                                                               "column":  1,
+                                                               "text":  "Inserted, then deleted."
+                                                           },
+                                                           {
+                                                               "row":  3,
+                                                               "column":  1,
+                                                               "text":  ""
+                                                           }
+                                                       ]
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "A. Lark",
+                                                              "text":  "Inserted, then deleted.\r\u0007\r\u0007"
+                                                          },
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "A. Lark",
+                                                              "text":  "Deleted.\r\u0007\r\u0007"
+                                                          }
+                                                      ]
+                                    }
+                    }
+                ]
+}

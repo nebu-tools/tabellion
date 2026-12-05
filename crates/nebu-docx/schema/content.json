@@ -338,7 +338,8 @@
         "left",
         "center",
         "right",
-        "justify"
+        "justify",
+        "decimal"
       ]
     },
     "figure": {
@@ -791,6 +792,13 @@
         },
         "first_column": {
           "$ref": "#/$defs/row_look"
+        },
+        "numbers": {
+          "description": "How the cells of body rows that hold a number and give no alignment of their own are aligned.",
+          "enum": [
+            "right",
+            "decimal"
+          ]
         }
       },
       "required": [

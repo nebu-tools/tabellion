@@ -265,10 +265,7 @@ impl Styles {
                 out.defaults[slot] = Some(i);
             }
             let mut add = |map: usize, name: &str| {
-                out.by_name[map]
-                    .entry(name.trim().to_lowercase())
-                    .or_default()
-                    .push(i);
+                out.by_name[map].entry(style_key(name)).or_default().push(i);
             };
             add(0, &s.name);
             add(1, &s.display_name);
@@ -350,7 +347,7 @@ impl Styles {
         if let Some(s) = self.get(name).filter(ok) {
             return Some(s);
         }
-        let key = name.trim().to_lowercase();
+        let key = style_key(name);
         self.by_name.iter().find_map(|map| {
             map.get(&key)?
                 .iter()
@@ -472,4 +469,12 @@ fn style(t: &Tree, el: NodeId) -> Result<Style, Error> {
         own_toggles,
         toggles: Stated::default(),
     })
+}
+
+/// How Word compares style names: without regard to case, and without
+/// the spaces around the name; spaces inside it count. Word refuses to add
+/// "compact data" or " Compact Data " next to "Compact Data" and finds
+/// that style by either name.
+pub(crate) fn style_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }

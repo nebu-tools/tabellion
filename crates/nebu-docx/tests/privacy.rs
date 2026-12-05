@@ -16,7 +16,7 @@
 //! - the name of the user the test runs as, or the name and address git is
 //!   configured with;
 //! - in a .docx, a person outside the invented ones (Wren Ashby, Pip
-//!   Tanager) in the fields Word fills in: creator, last author, company,
+//!   Tanager, A. Lark, P. Tanager) in the fields Word fills in: creator, last author, company,
 //!   manager, revision and comment authors, initials, user ids and identity
 //!   providers; and a template with a path or a revision session id that is
 //!   not a number;
@@ -33,7 +33,13 @@ use nebu_docx::Document;
 use nebu_docx::xml::Tree;
 
 /// The invented people of the corpus, and the tool that writes the sample.
-const NAMES: [&str; 3] = ["Wren Ashby", "Pip Tanager", "tabellion"];
+const NAMES: [&str; 5] = [
+    "Wren Ashby",
+    "Pip Tanager",
+    "A. Lark",
+    "P. Tanager",
+    "tabellion",
+];
 const INITIALS: [&str; 2] = ["WA", "PT"];
 const MAIL_DOMAINS: [&str; 3] = ["example.org", "example.com", "example.net"];
 

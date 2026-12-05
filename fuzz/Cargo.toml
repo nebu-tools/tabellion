@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 nebu-docx = { path = "../crates/nebu-docx" }
+tabellion-typst = { path = "../crates/tabellion-typst" }
 roxmltree = "0.21"
 
 [[bin]]
@@ -56,3 +57,10 @@ bench = false
 
 [workspace]
 members = ["."]
+
+[[bin]]
+name = "typst"
+path = "fuzz_targets/typst.rs"
+test = false
+doc = false
+bench = false

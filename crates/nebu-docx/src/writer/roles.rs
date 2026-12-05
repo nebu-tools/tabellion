@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::content::{Border, LineStyle, RowLook, TableStyleDef};
-use crate::view::{StyleKind, Styles};
+use crate::view::{StyleKind, Styles, style_key};
 use crate::{Document, Error, ns};
 
 use super::TableStyle;
@@ -246,7 +246,7 @@ impl StyleBook {
             return Some(s.id.clone());
         }
         self.added
-            .get(&name.to_lowercase())
+            .get(&style_key(name))
             .filter(|(_, k)| *k == kind)
             .map(|(id, _)| id.clone())
     }
@@ -277,7 +277,12 @@ impl StyleBook {
 
     /// Appends a `w:style` to the styles part, creating the part if the
     /// document has none.
-    fn append(&mut self, doc: &mut Document, xml: &str) -> Result<(), Error> {
+    fn append(
+        &mut self,
+        doc: &mut Document,
+        xml: &str,
+        add_rel: &mut impl FnMut(&mut Document, &str, &str, crate::Target<'_>) -> Result<String, Error>,
+    ) -> Result<(), Error> {
         let part = match &self.part {
             Some(p) => p.clone(),
             None => {
@@ -287,7 +292,7 @@ impl StyleBook {
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<w:styles xmlns:w=\"{W}\"></w:styles>"
                 );
                 doc.add_part(&name, STYLES_CONTENT, body.into_bytes())?;
-                doc.add_relationship(&main, STYLES_TYPE, crate::Target::Part(&name))?;
+                add_rel(doc, &main, STYLES_TYPE, crate::Target::Part(&name))?;
                 self.part = Some(name.clone());
                 name
             }
@@ -302,7 +307,12 @@ impl StyleBook {
     }
 
     /// Adds Word's definition of a built-in style and returns its id.
-    fn add_builtin(&mut self, doc: &mut Document, name: &str) -> Result<String, Error> {
+    fn add_builtin(
+        &mut self,
+        doc: &mut Document,
+        name: &str,
+        add_rel: &mut impl FnMut(&mut Document, &str, &str, crate::Target<'_>) -> Result<String, Error>,
+    ) -> Result<String, Error> {
         let Some(def) = builtin(name) else {
             return Err(Error::Invalid(format!(
                 "the document has no style {name:?}, and tabellion has no definition of it to add"
@@ -310,7 +320,7 @@ impl StyleBook {
         };
         // Table Grid is based on Normal Table; add that first if missing.
         if name == "Table Grid" && self.find(StyleKind::Table, "Normal Table").is_none() {
-            self.add_builtin(doc, "Normal Table")?;
+            self.add_builtin(doc, "Normal Table", add_rel)?;
         }
         let want_id = def
             .split("w:styleId=\"")
@@ -334,15 +344,14 @@ impl StyleBook {
         } else {
             StyleKind::Paragraph
         };
-        self.append(doc, &xml)?;
+        self.append(doc, &xml, add_rel)?;
         self.note_added(&id, name, kind);
         Ok(id)
     }
 
     fn note_added(&mut self, id: &str, name: &str, kind: StyleKind) {
         self.ids.insert(id.to_lowercase());
-        self.added
-            .insert(name.to_lowercase(), (id.to_string(), kind));
+        self.added.insert(style_key(name), (id.to_string(), kind));
         self.added.insert(id.to_lowercase(), (id.to_string(), kind));
         self.added_names.push(name.to_string());
     }
@@ -353,11 +362,12 @@ impl StyleBook {
         doc: &mut Document,
         roles: &Roles,
         role: Role,
+        add_rel: &mut impl FnMut(&mut Document, &str, &str, crate::Target<'_>) -> Result<String, Error>,
     ) -> Result<Option<String>, Error> {
         if let Some((id, _)) = self.resolved.get(&role) {
             return Ok(id.clone());
         }
-        let (id, source) = self.resolve(doc, roles, role)?;
+        let (id, source) = self.resolve(doc, roles, role, add_rel)?;
         self.resolved.insert(role, (id.clone(), source));
         Ok(id)
     }
@@ -378,6 +388,7 @@ impl StyleBook {
         doc: &mut Document,
         roles: &Roles,
         role: Role,
+        add_rel: &mut impl FnMut(&mut Document, &str, &str, crate::Target<'_>) -> Result<String, Error>,
     ) -> Result<(Option<String>, RoleSource), Error> {
         let kind = role.kind();
         if let Some(name) = roles.get(role) {
@@ -412,7 +423,7 @@ impl StyleBook {
                 None => Ok((None, RoleSource::Unstyled)),
             },
             Fallback::Role(other) => {
-                let id = self.role(doc, roles, other)?;
+                let id = self.role(doc, roles, other, add_rel)?;
                 let used = id
                     .as_deref()
                     .and_then(|i| self.styles.get(i).map(|s| s.name.clone()))
@@ -435,7 +446,7 @@ impl StyleBook {
                     },
                 )),
                 None => {
-                    let id = self.add_builtin(doc, name)?;
+                    let id = self.add_builtin(doc, name, add_rel)?;
                     Ok((
                         Some(id),
                         RoleSource::Fallback {
@@ -447,7 +458,7 @@ impl StyleBook {
             },
             Fallback::AddOwn => {
                 let name = wanted.unwrap_or_default();
-                let id = self.add_builtin(doc, &name)?;
+                let id = self.add_builtin(doc, &name, add_rel)?;
                 Ok((Some(id), RoleSource::Added(name)))
             }
         }
@@ -485,15 +496,21 @@ impl StyleBook {
         doc: &mut Document,
         defs: &[TableStyleDef],
         name: &str,
+        add_rel: &mut impl FnMut(&mut Document, &str, &str, crate::Target<'_>) -> Result<String, Error>,
     ) -> Result<String, Error> {
-        if let Some(def) = defs.iter().find(|d| d.name.eq_ignore_ascii_case(name)) {
-            return self.ensure(doc, &TableStyle::Defined(Box::new(def.clone())));
+        if let Some(def) = defs.iter().find(|d| style_key(&d.name) == style_key(name)) {
+            return self.ensure(doc, &TableStyle::Defined(Box::new(def.clone())), add_rel);
         }
-        self.ensure(doc, &TableStyle::Named(name.to_string()))
+        self.ensure(doc, &TableStyle::Named(name.to_string()), add_rel)
     }
 
     /// Finds or adds a table style.
-    pub fn ensure(&mut self, doc: &mut Document, style: &TableStyle) -> Result<String, Error> {
+    pub fn ensure(
+        &mut self,
+        doc: &mut Document,
+        style: &TableStyle,
+        add_rel: &mut impl FnMut(&mut Document, &str, &str, crate::Target<'_>) -> Result<String, Error>,
+    ) -> Result<String, Error> {
         match style {
             TableStyle::Named(name) => self.find(StyleKind::Table, name).ok_or_else(|| {
                 Error::Invalid(format!(
@@ -508,14 +525,25 @@ impl StyleBook {
                 if def.name.trim().is_empty() {
                     return Err(Error::Invalid("a table style needs a name".into()));
                 }
+                // Written without the spaces around it, as Word keeps it.
+                let trimmed;
+                let def = if def.name.trim() != def.name {
+                    trimmed = TableStyleDef {
+                        name: def.name.trim().to_string(),
+                        ..(**def).clone()
+                    };
+                    &trimmed
+                } else {
+                    &**def
+                };
                 // The base: Normal Table, added if missing.
                 let base = match self.find(StyleKind::Table, "Normal Table") {
                     Some(id) => id,
-                    None => self.add_builtin(doc, "Normal Table")?,
+                    None => self.add_builtin(doc, "Normal Table", add_rel)?,
                 };
                 let id = self.free_id(&def.name);
                 let xml = table_style_xml(def, &id, &base);
-                self.append(doc, &xml)?;
+                self.append(doc, &xml, add_rel)?;
                 self.note_added(&id, &def.name, StyleKind::Table);
                 Ok(id)
             }
@@ -680,7 +708,9 @@ pub(crate) fn ensure_table_style(doc: &mut Document, style: &TableStyle) -> Resu
     let part = super::session::styles_part(doc)?;
     let styles = doc.views()?.styles().clone();
     let mut book = StyleBook::new(styles, part);
-    book.ensure(doc, style)
+    book.ensure(doc, style, &mut |doc, src, kind, target| {
+        doc.add_relationship(src, kind, target)
+    })
 }
 
 #[cfg(test)]

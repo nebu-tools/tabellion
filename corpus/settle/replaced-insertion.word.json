@@ -1,0 +1,353 @@
+{
+    "file":  "replaced-insertion.docx",
+    "opened":  true,
+    "error":  null,
+    "word_version":  "16.0 build 16.0.20326",
+    "as_opened":  {
+                      "paragraphs":  [
+                                         {
+                                             "text":  "Breeding bird survey\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "By {{author}}, {{date}}.\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "Summary\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "A new summary.\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "Results\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "{{results}}\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "Methods\r",
+                                             "in_table":  false
+                                         },
+                                         {
+                                             "text":  "Describe the survey sites, the counting method and the data here.\r",
+                                             "in_table":  false
+                                         }
+                                     ],
+                      "tables":  [
+
+                                 ],
+                      "revisions":  [
+                                        {
+                                            "type":  2,
+                                            "author":  "P. Tanager",
+                                            "text":  "The summary goes here.\r"
+                                        },
+                                        {
+                                            "type":  1,
+                                            "author":  "A. Lark",
+                                            "text":  null
+                                        },
+                                        {
+                                            "type":  1,
+                                            "author":  "P. Tanager",
+                                            "text":  "A new summary.\r"
+                                        }
+                                    ]
+                  },
+    "settled":  [
+                    {
+                        "accept":  true,
+                        "author":  null,
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Breeding bird survey\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "By {{author}}, {{date}}.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Summary\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "A new summary.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Results\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "{{results}}\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Methods\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Describe the survey sites, the counting method and the data here.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+
+                                                   ],
+                                        "revisions":  [
+
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  null,
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Breeding bird survey\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "By {{author}}, {{date}}.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Summary\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Results\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "{{results}}\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Methods\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Describe the survey sites, the counting method and the data here.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+
+                                                   ],
+                                        "revisions":  [
+
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  true,
+                        "author":  "A. Lark",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Breeding bird survey\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "By {{author}}, {{date}}.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Summary\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "A new summary.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Results\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "{{results}}\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Methods\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Describe the survey sites, the counting method and the data here.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  2,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "The summary goes here.\r"
+                                                          },
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "A new summary.\r"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  "A. Lark",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Breeding bird survey\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "By {{author}}, {{date}}.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Summary\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "A new summary.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Results\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "{{results}}\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Methods\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Describe the survey sites, the counting method and the data here.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "P. Tanager",
+                                                              "text":  "A new summary.\r"
+                                                          }
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  true,
+                        "author":  "P. Tanager",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Breeding bird survey\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "By {{author}}, {{date}}.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Summary\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "A new summary.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Results\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "{{results}}\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Methods\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Describe the survey sites, the counting method and the data here.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+
+                                                   ],
+                                        "revisions":  [
+
+                                                      ]
+                                    }
+                    },
+                    {
+                        "accept":  false,
+                        "author":  "P. Tanager",
+                        "reading":  {
+                                        "paragraphs":  [
+                                                           {
+                                                               "text":  "Breeding bird survey\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "By {{author}}, {{date}}.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Summary\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "The summary goes here.\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Results\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "{{results}}\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Methods\r",
+                                                               "in_table":  false
+                                                           },
+                                                           {
+                                                               "text":  "Describe the survey sites, the counting method and the data here.\r",
+                                                               "in_table":  false
+                                                           }
+                                                       ],
+                                        "tables":  [
+
+                                                   ],
+                                        "revisions":  [
+                                                          {
+                                                              "type":  1,
+                                                              "author":  "A. Lark",
+                                                              "text":  "The summary goes here.\r"
+                                                          }
+                                                      ]
+                                    }
+                    }
+                ]
+}

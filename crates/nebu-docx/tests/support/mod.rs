@@ -276,3 +276,26 @@ pub fn base64(bytes: &[u8]) -> String {
 pub fn assert_records_kept(before: &[u8], after: &[u8], changed: &[&str]) {
     zipraw::assert_records_kept(before, after, changed)
 }
+
+/// The sample with the summary paragraph, its text and its mark, an
+/// unaccepted insertion by A. Lark.
+pub fn lark_inserted_summary() -> Vec<u8> {
+    let xml = String::from_utf8(entry(&sample(), "word/document.xml")).unwrap();
+    let from = r#"<w:pPr><w:pStyle w:val="BodyText"/></w:pPr><w:bookmarkStart w:id="1" w:name="summary"/><w:r><w:t>The summary goes here.</w:t></w:r>"#;
+    let to = r#"<w:pPr><w:pStyle w:val="BodyText"/><w:rPr><w:ins w:id="98" w:author="A. Lark" w:date="2026-06-01T09:00:00Z"/></w:rPr></w:pPr><w:bookmarkStart w:id="1" w:name="summary"/><w:ins w:id="99" w:author="A. Lark" w:date="2026-06-01T09:00:00Z"><w:r><w:t>The summary goes here.</w:t></w:r></w:ins>"#;
+    assert!(xml.contains(from));
+    sample_with(&[(
+        "word/document.xml",
+        Some(xml.replace(from, to).into_bytes()),
+    )])
+}
+
+/// The sample with its body replaced by `body`, before its section
+/// properties.
+pub fn sample_body(body: &str) -> Vec<u8> {
+    let xml = String::from_utf8(entry(&sample(), "word/document.xml")).unwrap();
+    let open = xml.find("<w:body>").unwrap() + "<w:body>".len();
+    let sect = xml.rfind("<w:sectPr").unwrap();
+    let xml = format!("{}{body}{}", &xml[..open], &xml[sect..]);
+    sample_with(&[("word/document.xml", Some(xml.into_bytes()))])
+}

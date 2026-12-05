@@ -344,7 +344,7 @@ fn insert_takes_typst_source() {
         assert!(text.contains(line), "{line}: {text}");
     }
     // What has no Word form is one line on stderr with status 3.
-    std::fs::write(&typ, "#table(columns: 2, [a])\n").unwrap();
+    std::fs::write(&typ, "#place(top)[Moved]\n").unwrap();
     let (code, _, err) = run(&["insert", SAMPLE, &out_s, "--typst", &typ_s]);
     assert_eq!(code, Some(3), "{err}");
     assert!(err.contains("has no Word form"), "{err}");
@@ -398,8 +398,8 @@ fn insert_takes_typst_math() {
     assert!(stdout.contains("inserted 2 blocks"), "{stdout}");
     let (_, text, _) = run(&["text", &out_s]);
     assert!(text.contains("The value x+1 grows."), "{text}");
-    // A table call has no math form.
-    std::fs::write(&typ, "$table(columns: 1, [a])$\n").unwrap();
+    // A drawing has no math form.
+    std::fs::write(&typ, "$#rect()$\n").unwrap();
     let (code, _, err) = run(&["insert", SAMPLE, &out_s, "--typst", &typ_s]);
     assert_eq!(code, Some(3), "{err}");
     assert!(err.contains("has no Word form"), "{err}");
@@ -2416,4 +2416,81 @@ fn bench_refuses_like_replace() {
     assert_eq!(code, Some(3), "{stderr}");
     assert!(stderr.contains("refused 1 paragraph"), "{stderr}");
     assert!(stderr.contains("(field)"), "{stderr}");
+}
+
+/// Runs `insert --typst` on `source` with more arguments.
+fn insert_typst(source: &str, args: &[&str]) -> (Option<i32>, String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let typ = dir.path().join("in.typ");
+    std::fs::write(&typ, source).unwrap();
+    let o = tabellion()
+        .arg("insert")
+        .arg(SAMPLE)
+        .arg(dir.path().join("out.docx"))
+        .arg("--typst")
+        .arg(&typ)
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+        dir,
+    )
+}
+
+#[test]
+fn insert_stops_typst_at_a_timeout() {
+    // A million cells takes Typst seconds to resolve.
+    let source = "#table(columns: 1000, ..range(1000000).map(str))";
+    let start = std::time::Instant::now();
+    let (code, stderr, dir) = insert_typst(source, &["--timeout", "0.5"]);
+    assert_eq!(code, Some(4), "{stderr}");
+    assert!(
+        stderr.contains("ran longer than 0.5 s (--timeout)"),
+        "{stderr}"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    assert!(!dir.path().join("out.docx").exists());
+}
+
+#[test]
+fn insert_stops_typst_at_a_memory_limit() {
+    let source = "#let a = range(5000000).map(i => str(i))\n#a.len()";
+    let (code, stderr, _dir) = insert_typst(source, &["--max-memory", "50"]);
+    assert_eq!(code, Some(5), "{stderr}");
+    assert!(
+        stderr.contains("more than 50 MB (--max-memory)"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn insert_with_bounds_writes_what_it_writes_without() {
+    let source = "= Survey <survey>\n\nSee @survey and a footnote.#footnote[Here.]\n\n#table(columns: 2, [a], [b])\n";
+    let (code, stderr, plain) = insert_typst(source, &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let (code, stderr, bounded) =
+        insert_typst(source, &["--timeout", "60", "--max-memory", "1000"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let read = |d: &tempfile::TempDir| nebu_docx_text(&d.path().join("out.docx"));
+    assert_eq!(read(&plain), read(&bounded));
+    // Errors and deep recursion come back from the child with their place.
+    let (code, stderr, _) = insert_typst("Fine.\n\n#grid()\n", &["--timeout", "60"]);
+    assert_eq!(code, Some(3), "{stderr}");
+    assert!(
+        stderr.contains("in.typ:3:2: `grid` has no Word form"),
+        "{stderr}"
+    );
+    let deep = "#let f(n) = if n == 0 { 0 } else { f(n - 1) + 1 }\n#f(100000)";
+    let (code, stderr, _) = insert_typst(deep, &["--timeout", "60"]);
+    assert_eq!(code, Some(3), "{stderr}");
+    assert!(stderr.contains("maximum function call depth"), "{stderr}");
+}
+
+/// The document's text through the command line.
+fn nebu_docx_text(path: &std::path::Path) -> String {
+    let o = tabellion().arg("text").arg(path).output().unwrap();
+    assert!(o.status.success());
+    String::from_utf8(o.stdout).unwrap()
 }

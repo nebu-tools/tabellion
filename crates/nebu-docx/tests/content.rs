@@ -335,6 +335,11 @@ fn style_def() -> impl Strategy<Value = TableStyleDef> {
                 bold: true,
                 ..RowLook::default()
             }),
+            numbers: if bold {
+                Some(nebu_docx::content::NumberAlign::Decimal)
+            } else {
+                None
+            },
         })
 }
 

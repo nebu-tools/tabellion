@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Has Word read the documents the writer tests make, from WSL, and writes
 # what it reports next to them (corpus/written/NAME.word.json) with the
-# file Word saved (NAME.saved.docx).
+# file Word saved (NAME.saved.docx). TABELLION_WRITTEN_DIR names another
+# directory of such documents, such as corpus/r for those R writes.
 #
 #   tools/word/written.sh [NAME...]
 #
@@ -13,7 +14,7 @@
 # file as not opened.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-dir_out="$here/../../corpus/written"
+dir_out="${TABELLION_WRITTEN_DIR:-$here/../../corpus/written}"
 PS=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
 limit=${TABELLION_WORD_TIMEOUT:-180}
 if [ $# -gt 0 ]; then names=("$@"); else names=(); for f in "$dir_out"/*.docx; do case $f in *.saved.docx) ;; *) names+=("$(basename "$f" .docx)") ;; esac; done; fi
@@ -35,7 +36,16 @@ for name in "${names[@]}"; do
     printf '{"file":"%s.docx","opened":false,"error":"timeout after %ss, probably a repair dialog"}\n' "$name" "$limit" > "$dir_out/$name.word.json"
   elif [ -f "$dir/report.json" ]; then
     sed '1s/^\xEF\xBB\xBF//' "$dir/report.json" | tr -d '\r' > "$dir_out/$name.word.json"
-    [ -f "$dir/saved.docx" ] && cp "$dir/saved.docx" "$dir_out/$name.saved.docx"
+    # Word may sign the saved file with the Office account's name rather
+    # than the invented user name; such a copy is not kept.
+    if [ -f "$dir/saved.docx" ]; then
+      who=$(unzip -p "$dir/saved.docx" docProps/core.xml 2>/dev/null | sed -n 's/.*<cp:lastModifiedBy>\([^<]*\)<.*/\1/p')
+      if [ -z "$who" ] || [ "$who" = "Wren Ashby" ]; then
+        cp "$dir/saved.docx" "$dir_out/$name.saved.docx"
+      else
+        echo "$name: Word signed the saved copy with another name; it is not kept" >&2
+      fi
+    fi
   else
     printf '{"file":"%s.docx","opened":false,"error":"written.ps1 failed: %s"}\n' "$name" "$(tr -d '\r\n"' < "$dir/stderr" | cut -c1-200)" > "$dir_out/$name.word.json"
   fi

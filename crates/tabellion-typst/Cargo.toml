@@ -10,7 +10,15 @@ repository.workspace = true
 [dependencies]
 nebu-docx.workspace = true
 typst-syntax = "0.15"
+typst-library = "0.15"
+typst-eval = "0.15"
+typst-realize = "0.15"
+typst-html = "0.15"
+typst-utils = "0.15"
+comemo = "0.5"
+ecow = "0.2"
 thiserror.workspace = true
+cap-std = "4.0.3"
 
 [dev-dependencies]
-nebu-docx.workspace = true
+tempfile.workspace = true

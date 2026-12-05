@@ -6,3 +6,4 @@
 \.o$
 symbols\.rds$
 ^\.github$
+^vignettes/.*\.html$

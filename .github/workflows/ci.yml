@@ -42,22 +42,31 @@ jobs:
       - run: cargo test --doc
         if: matrix.os != 'windows-2025'
 
-  r:
-    # The R package: install and check it on Linux.
+  r-written:
+    # The R package from the workspace: its tests, the documents of
+    # corpus/r it must still write byte for byte, and every document the
+    # tests write checked against the ECMA-376 schemas.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
-      # Headers for the source installs of testthat's and curl's dependencies.
-      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libuv1-dev
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
+      - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          workspaces: r/tabellion/src/rustlib
-      - run: Rscript -e 'install.packages(c("testthat", "curl"), repos = "https://cloud.r-project.org")'
-      - run: R CMD check r/tabellion --no-manual --no-vignettes
+          # Named here rather than read from DESCRIPTION, whose
+          # SystemRequirements would install the distribution's cargo.
+          packages: any::jsonlite, any::testthat
+          dependencies: '"hard"'
+      - run: R CMD INSTALL r/tabellion
+      - name: R tests, keeping what they write
+        run: |
+          export TABELLION_R_OUT="$RUNNER_TEMP/r-written"
+          echo "TABELLION_R_OUT=$TABELLION_R_OUT" >> "$GITHUB_ENV"
+          cd r/tabellion && Rscript -e 'testthat::test_local(".", load_package = "installed", stop_on_failure = TRUE)'
+      - run: cargo test -p nebu-docx --test r_written
 
   bench:
     # The replacement budget: one tracked replacement under twice the
@@ -86,10 +95,11 @@ jobs:
       - name: Run each target for 30 seconds
         working-directory: fuzz
         run: |
-          mkdir -p corpus/open corpus/views corpus/content
+          mkdir -p corpus/open corpus/views corpus/content corpus/typst
           cp ../samples/report-template.docx corpus/open/
           for f in ../corpus/*.docx; do { printf '\0'; cat "$f"; } > "corpus/views/$(basename "$f")"; done
           cp ../samples/survey.json corpus/content/
-          for t in xml edit open views content write; do
+          cp ../r/tabellion/inst/examples/styles.typ corpus/typst/
+          for t in xml edit open views content write typst; do
             cargo fuzz run "$t" -- -max_total_time=30
           done

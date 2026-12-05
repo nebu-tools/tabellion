@@ -5,6 +5,8 @@ use crate::view::{StoryKind, StyleKind};
 use crate::{Document, Error, Target};
 
 use super::roles::Role;
+
+const W: &str = crate::ns::W;
 use super::session::{Ctx, LabelKind, Session};
 use super::xml::{attr, ppr, run_text, t, text, twips};
 
@@ -23,6 +25,19 @@ fn align_val(a: Align) -> &'static str {
         Align::Center => "center",
         Align::Right => "right",
         Align::Justify => "both",
+        Align::Decimal => "right",
+    }
+}
+
+/// The paragraph properties of an alignment: a decimal tab stop where the
+/// cell has one, else `w:jc`.
+fn align_prop(a: Align, ctx: &Ctx) -> (&'static str, String) {
+    match (a, ctx.decimal) {
+        (Align::Decimal, Some(pos)) => (
+            "tabs",
+            format!("<w:tabs><w:tab w:val=\"decimal\" w:pos=\"{pos}\"/></w:tabs>"),
+        ),
+        _ => ("jc", format!("<w:jc w:val=\"{}\"/>", align_val(a))),
     }
 }
 
@@ -102,7 +117,22 @@ impl Session<'_> {
         role: Role,
     ) -> Result<Option<String>, Error> {
         let roles = self.opts.roles.clone();
-        self.book.role(doc, &roles, role)
+        self.book
+            .role(doc, &roles, role, &mut |doc, src, kind, target| {
+                rel_in(&mut self.rels, doc, src, kind, target)
+            })
+    }
+
+    pub(crate) fn table_style_ref(
+        &mut self,
+        doc: &mut Document,
+        name: &str,
+    ) -> Result<String, Error> {
+        let defs = self.opts.table_styles.clone();
+        self.book
+            .table_style(doc, &defs, name, &mut |doc, src, kind, target| {
+                rel_in(&mut self.rels, doc, src, kind, target)
+            })
     }
 
     fn p_style(
@@ -127,7 +157,6 @@ impl Session<'_> {
         let lead = self.lead.take().unwrap_or_default();
         if let Some(track) = self.opts.track.clone() {
             let mark = self.ids.revision();
-            let body = self.ids.revision();
             props.push((
                 "rPr",
                 format!(
@@ -136,14 +165,99 @@ impl Session<'_> {
                     attr(&track.date)
                 ),
             ));
-            let inside = format!(
-                "<w:ins w:id=\"{body}\" w:author=\"{}\" w:date=\"{}\">{lead}{content}</w:ins>",
-                attr(&track.author),
-                attr(&track.date)
-            );
+            let inside = self.tracked_runs(&format!("{lead}{content}"), &track);
             return format!("<w:p{id}>{}{inside}</w:p>", ppr(props));
         }
         format!("<w:p{id}>{}{lead}{content}</w:p>", ppr(props))
+    }
+
+    /// Paragraph content with each run in a `w:ins` of the track, as Word
+    /// writes an insertion: an insertion holds runs only, so the runs of a
+    /// hyperlink or a field are tracked inside it, and the runs of an
+    /// equation carry the record in their Word run properties.
+    fn tracked_runs(&mut self, content: &str, track: &super::Track) -> String {
+        if content.is_empty() {
+            return String::new();
+        }
+        let mut decls = String::new();
+        for (p, ns) in crate::content::RAW_PREFIXES {
+            decls.push_str(&format!(" xmlns:{p}=\"{ns}\""));
+        }
+        let wrapped = format!("<w:p{decls}>{content}</w:p>");
+        let Ok(mut tree) = crate::xml::Tree::parse(wrapped.into_bytes()) else {
+            // The writer's own output always parses; raw OOXML was checked.
+            return content.to_string();
+        };
+        let root = tree.root_element();
+        if self.track_children(&mut tree, root, track).is_err() {
+            return content.to_string();
+        }
+        let out = String::from_utf8(tree.to_bytes()).unwrap_or_default();
+        let start = out.find('>').map(|i| i + 1).unwrap_or(0);
+        let end = out.rfind("</w:p>").unwrap_or(out.len());
+        out[start..end].to_string()
+    }
+
+    fn track_children(
+        &mut self,
+        tree: &mut crate::xml::Tree,
+        node: crate::xml::NodeId,
+        track: &super::Track,
+    ) -> Result<(), Error> {
+        const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+        let kids: Vec<crate::xml::NodeId> = tree.elements(node)?.collect();
+        for kid in kids {
+            let Some(name) = tree.name(kid)? else {
+                continue;
+            };
+            let (ns, local) = (name.namespace, name.local.to_string());
+            // An insertion may hold bookmarks, so a label's bookmark goes
+            // with its text when the insertion is rejected.
+            if ns == Some(W) && matches!(local.as_str(), "r" | "bookmarkStart" | "bookmarkEnd") {
+                let ins = tree.create_element(Some(W), "w:ins")?;
+                self.stamp(tree, ins, track)?;
+                tree.insert_before(kid, ins)?;
+                tree.append(ins, kid)?;
+            } else if ns == Some(W)
+                && matches!(
+                    local.as_str(),
+                    "hyperlink" | "fldSimple" | "smartTag" | "customXml" | "sdt" | "sdtContent"
+                )
+            {
+                self.track_children(tree, kid, track)?;
+            } else if ns == Some(M) {
+                // Inside an equation an insertion holds math elements.
+                let maths: Vec<crate::xml::NodeId> = if local == "oMath" {
+                    vec![kid]
+                } else {
+                    tree.elements(kid)?
+                        .filter(|&n| tree.is(n, Some(M), "oMath").unwrap_or(false))
+                        .collect()
+                };
+                for math in maths {
+                    let parts: Vec<crate::xml::NodeId> = tree.elements(math)?.collect();
+                    for part in parts {
+                        let ins = tree.create_element(Some(W), "w:ins")?;
+                        self.stamp(tree, ins, track)?;
+                        tree.insert_before(part, ins)?;
+                        tree.append(ins, part)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn stamp(
+        &mut self,
+        tree: &mut crate::xml::Tree,
+        node: crate::xml::NodeId,
+        track: &super::Track,
+    ) -> Result<(), Error> {
+        tree.set_attribute(node, Some(W), "w:id", &self.ids.revision().to_string())?;
+        tree.set_attribute(node, Some(W), "w:author", &track.author)?;
+        tree.set_attribute(node, Some(W), "w:date", &track.date)?;
+        Ok(())
     }
 
     pub(crate) fn block(
@@ -175,7 +289,7 @@ impl Session<'_> {
                     None => self.p_style(doc, ctx.text)?,
                 };
                 if let Some(a) = align.or(ctx.align) {
-                    props.push(("jc", format!("<w:jc w:val=\"{}\"/>", align_val(a))));
+                    props.push(align_prop(a, ctx));
                 }
                 let inner = self.inlines(doc, content, ctx, &format!("{path}.content"), None)?;
                 Ok(self.paragraph_xml(ctx, props, &inner))
@@ -187,7 +301,7 @@ impl Session<'_> {
             } => {
                 let mut props = self.p_style(doc, Role::Heading(*level))?;
                 if let Some(a) = ctx.align {
-                    props.push(("jc", format!("<w:jc w:val=\"{}\"/>", align_val(a))));
+                    props.push(align_prop(a, ctx));
                 }
                 let mut inner =
                     self.inlines(doc, content, ctx, &format!("{path}.content"), None)?;
@@ -210,7 +324,7 @@ impl Session<'_> {
                 let mut props = self.p_style(doc, Role::Figure)?;
                 props.push(("keepNext", "<w:keepNext/>".into()));
                 if let Some(a) = ctx.align {
-                    props.push(("jc", format!("<w:jc w:val=\"{}\"/>", align_val(a))));
+                    props.push(align_prop(a, ctx));
                 }
                 let mut x = self.paragraph_xml(ctx, props, &pic);
                 let word = self.opts.captions.figure.clone();
@@ -229,7 +343,7 @@ impl Session<'_> {
                 let pic = self.picture(doc, image, ctx, &format!("{path}.image"))?;
                 let mut props = self.p_style(doc, Role::Figure)?;
                 if let Some(a) = ctx.align {
-                    props.push(("jc", format!("<w:jc w:val=\"{}\"/>", align_val(a))));
+                    props.push(align_prop(a, ctx));
                 }
                 Ok(self.paragraph_xml(ctx, props, &pic))
             }
@@ -495,51 +609,7 @@ impl Session<'_> {
         kind: &str,
         target: Target<'_>,
     ) -> Result<String, Error> {
-        let src = source.to_lowercase();
-        let key = |kind: &str, external: bool, t: &str| {
-            format!(
-                "{kind}|{}",
-                if external {
-                    t.to_string()
-                } else {
-                    t.to_lowercase()
-                }
-            )
-        };
-        if !self.rels.contains_key(&src) {
-            let list = doc.relationships(source)?;
-            let next = list
-                .iter()
-                .filter_map(|r| r.id.strip_prefix("rId")?.parse::<u64>().ok())
-                .max()
-                .unwrap_or(0)
-                + 1;
-            let mut known = std::collections::HashMap::new();
-            for r in list {
-                let t = match (&r.part, r.external) {
-                    (_, true) => key(&r.kind, true, &r.target),
-                    (Some(p), false) => key(&r.kind, false, p),
-                    (None, false) => continue,
-                };
-                known.entry(t).or_insert(r.id);
-            }
-            self.rels.insert(src.clone(), (next, known));
-        }
-        let k = match target {
-            Target::Part(p) => key(kind, false, doc.part_name(p).unwrap_or(p)),
-            Target::External(u) => key(kind, true, u),
-        };
-        let Some((next, known)) = self.rels.get_mut(&src) else {
-            return Err(Error::Invalid("no relationships read".into()));
-        };
-        if let Some(id) = known.get(&k) {
-            return Ok(id.clone());
-        }
-        let id = format!("rId{next}");
-        *next += 1;
-        known.insert(k, id.clone());
-        doc.add_relationship_as(source, &id, kind, target)?;
-        Ok(id)
+        rel_in(&mut self.rels, doc, source, kind, target)
     }
 
     /// A picture as a run.
@@ -552,4 +622,58 @@ impl Session<'_> {
     ) -> Result<String, Error> {
         super::media::picture(self, doc, image, ctx, path)
     }
+}
+
+pub(crate) fn rel_in(
+    rels: &mut std::collections::HashMap<String, (u64, std::collections::HashMap<String, String>)>,
+    doc: &mut Document,
+    source: &str,
+    kind: &str,
+    target: Target<'_>,
+) -> Result<String, Error> {
+    let src = source.to_lowercase();
+    let key = |kind: &str, external: bool, t: &str| {
+        format!(
+            "{kind}|{}",
+            if external {
+                t.to_string()
+            } else {
+                t.to_lowercase()
+            }
+        )
+    };
+    if !rels.contains_key(&src) {
+        let list = doc.relationships(source)?;
+        let next = list
+            .iter()
+            .filter_map(|r| r.id.strip_prefix("rId")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut known = std::collections::HashMap::new();
+        for r in list {
+            let t = match (&r.part, r.external) {
+                (_, true) => key(&r.kind, true, &r.target),
+                (Some(p), false) => key(&r.kind, false, p),
+                (None, false) => continue,
+            };
+            known.entry(t).or_insert(r.id);
+        }
+        rels.insert(src.clone(), (next, known));
+    }
+    let k = match target {
+        Target::Part(p) => key(kind, false, doc.part_name(p).unwrap_or(p)),
+        Target::External(u) => key(kind, true, u),
+    };
+    let Some((next, known)) = rels.get_mut(&src) else {
+        return Err(Error::Invalid("no relationships read".into()));
+    };
+    if let Some(id) = known.get(&k) {
+        return Ok(id.clone());
+    }
+    let id = format!("rId{next}");
+    doc.add_relationship_as(source, &id, kind, target)?;
+    *next += 1;
+    known.insert(k, id.clone());
+    Ok(id)
 }
