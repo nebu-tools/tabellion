@@ -18,7 +18,7 @@ use super::xml::attr;
 /// Word's default cell padding, left and right, in points.
 const PADDING: f64 = 5.4;
 
-impl Session<'_> {
+impl Session<'_, '_> {
     pub(crate) fn table(
         &mut self,
         doc: &mut Document,
@@ -198,7 +198,7 @@ impl Session<'_> {
     }
 }
 
-impl Session<'_> {
+impl Session<'_, '_> {
     /// Each cell's alignment, with the numbers of body rows aligned as the
     /// table's style definition asks, and the decimal tab stop of each
     /// column that has cells aligned on the decimal mark.

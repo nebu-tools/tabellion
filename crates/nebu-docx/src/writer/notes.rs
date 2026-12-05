@@ -42,7 +42,7 @@ pub(crate) fn insert_ordered(
     }
 }
 
-impl Session<'_> {
+impl Session<'_, '_> {
     /// The footnotes part, created on first use.
     fn notes_part(&mut self, doc: &mut Document) -> Result<String, Error> {
         if let Some(p) = self.notes_part.clone() {

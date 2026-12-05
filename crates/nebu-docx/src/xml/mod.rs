@@ -268,6 +268,46 @@ pub struct Tree {
     /// Counts the edits that reached the document, so that what was read
     /// from the tree can tell whether it is still current.
     edits: u64,
+    /// When set, records mutations to nodes existing at the start of an edit
+    /// so a failed call can roll back in O(edits) instead of cloning the tree.
+    undo: Option<TreeUndo>,
+}
+
+#[derive(Debug)]
+struct TreeUndo {
+    nodes_len: usize,
+    bufs_len: usize,
+    edits: u64,
+    ops: Vec<UndoOp>,
+}
+
+#[derive(Debug)]
+enum UndoOp {
+    InsertChildren {
+        parent: Ix,
+        index: usize,
+        count: usize,
+    },
+    RemoveChild {
+        parent: Ix,
+        index: usize,
+        child: Ix,
+    },
+    RestoreChildren {
+        parent: Ix,
+        old_children: Vec<Ix>,
+        added: Vec<Ix>,
+        removed: Vec<Ix>,
+    },
+    Flags {
+        node: Ix,
+        old_flags: u8,
+    },
+    NodeData {
+        node: Ix,
+        old_data: Data,
+        old_span: Option<Span>,
+    },
 }
 
 impl Clone for Tree {
@@ -284,11 +324,117 @@ impl Clone for Tree {
             encoding: self.encoding,
             limits: self.limits.clone(),
             edits: self.edits,
+            undo: None,
         }
     }
 }
 
 impl Tree {
+    /// Starts recording an undo log for mutations to this tree.
+    pub(crate) fn begin_undo(&mut self) {
+        self.undo = Some(TreeUndo {
+            nodes_len: self.nodes.len(),
+            bufs_len: self.bufs.len(),
+            edits: self.edits,
+            ops: Vec::new(),
+        });
+    }
+
+    pub(crate) fn is_recording_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+
+    /// Discards the undo log, keeping all edits made since [`begin_undo`](Self::begin_undo).
+    pub(crate) fn commit_undo(&mut self) {
+        self.undo = None;
+    }
+
+    /// Reverts all edits made since [`begin_undo`](Self::begin_undo) in O(edits).
+    pub(crate) fn rollback_undo(&mut self) {
+        let Some(undo) = self.undo.take() else {
+            return;
+        };
+        for op in undo.ops.into_iter().rev() {
+            match op {
+                UndoOp::InsertChildren {
+                    parent,
+                    index,
+                    count,
+                } => {
+                    let removed: Vec<Ix> = self.nodes[parent as usize]
+                        .children
+                        .drain(index..index + count)
+                        .collect();
+                    for c in removed {
+                        if (c as usize) < self.nodes.len() {
+                            self.nodes[c as usize].parent = None;
+                        }
+                    }
+                }
+                UndoOp::RemoveChild {
+                    parent,
+                    index,
+                    child,
+                } => {
+                    self.nodes[parent as usize].children.insert(index, child);
+                    self.nodes[child as usize].parent = Some(parent);
+                }
+                UndoOp::RestoreChildren {
+                    parent,
+                    old_children,
+                    added,
+                    removed,
+                } => {
+                    for c in added {
+                        if (c as usize) < self.nodes.len() {
+                            self.nodes[c as usize].parent = None;
+                        }
+                    }
+                    for c in removed {
+                        self.nodes[c as usize].parent = Some(parent);
+                    }
+                    self.nodes[parent as usize].children = old_children;
+                }
+                UndoOp::Flags { node, old_flags } => {
+                    self.nodes[node as usize].flags = old_flags;
+                }
+                UndoOp::NodeData {
+                    node,
+                    old_data,
+                    old_span,
+                } => {
+                    let n = &mut self.nodes[node as usize];
+                    n.data = old_data;
+                    n.span = old_span;
+                }
+            }
+        }
+        self.nodes.truncate(undo.nodes_len);
+        self.bufs.truncate(undo.bufs_len);
+        self.edits = undo.edits;
+    }
+
+    fn record_data(&mut self, i: Ix) {
+        if let Some(u) = &mut self.undo
+            && (i as usize) < u.nodes_len
+        {
+            let n = &self.nodes[i as usize];
+            u.ops.push(UndoOp::NodeData {
+                node: i,
+                old_data: n.data.clone(),
+                old_span: n.span,
+            });
+        }
+    }
+
+    fn record_flags(&mut self, i: Ix) {
+        if let Some(u) = &mut self.undo
+            && (i as usize) < u.nodes_len
+        {
+            let old_flags = self.nodes[i as usize].flags;
+            u.ops.push(UndoOp::Flags { node: i, old_flags });
+        }
+    }
     /// A copy with the same identity, to put back in place of this tree
     /// when an edit of several steps fails half-way: handles of the tree
     /// address the copy's nodes.
@@ -363,6 +509,7 @@ impl Tree {
             encoding,
             limits: limits.clone(),
             edits: 0,
+            undo: None,
         };
         t.intern_uri(XML_NS);
         t.intern_uri(XMLNS_NS);
@@ -535,6 +682,18 @@ impl Tree {
             .copied()
             .filter(|&c| matches!(self.n(c).data, Data::Element(_)))
             .map(|c| self.handle(c)))
+    }
+
+    /// The last child element of `id`, scanning from the end in O(1) when
+    /// the last child is an element.
+    pub(crate) fn last_element(&self, id: NodeId) -> Result<Option<NodeId>, Error> {
+        let i = self.ix(id)?;
+        for &c in self.n(i).children.iter().rev() {
+            if matches!(self.n(c).data, Data::Element(_)) {
+                return Ok(Some(self.handle(c)));
+            }
+        }
+        Ok(None)
     }
 
     /// The first child element with this name.
@@ -756,6 +915,7 @@ impl Tree {
                         "text outside the root element cannot be changed".into(),
                     ));
                 }
+                self.record_data(i);
                 let n = self.n_mut(i);
                 n.data = Data::Text(Some(text.into()));
                 n.span = None;
@@ -793,6 +953,7 @@ impl Tree {
             return Err(Error::Edit("only elements have attributes".into()));
         }
         let name = self.checked_name(namespace, name)?;
+        self.record_data(i);
         self.attrs_mut(i)?;
         let Tree { nodes, names, .. } = self;
         let Data::Element(e) = &mut nodes[i as usize].data else {
@@ -828,6 +989,7 @@ impl Tree {
         if self.attribute(id, namespace, local)?.is_none() {
             return Ok(false);
         }
+        self.record_data(i);
         self.attrs_mut(i)?;
         let Tree {
             nodes, names, uris, ..
@@ -868,6 +1030,7 @@ impl Tree {
             ));
         }
         let name = self.checked_name(namespace, name)?;
+        self.record_data(i);
         self.attrs_mut(i)?;
         if let Data::Element(e) = &mut self.n_mut(i).data {
             e.name = name;
@@ -914,6 +1077,7 @@ impl Tree {
         }
         let ns = namespace.map(|u| self.intern_uri(u));
         let name = self.intern_name(prefix, local, ns);
+        self.record_data(i);
         self.attrs_mut(i)?;
         let Data::Element(e) = &mut self.n_mut(i).data else {
             unreachable!("checked as an element above");
@@ -997,12 +1161,85 @@ impl Tree {
             let f = put(after)?;
             by_ix.insert(a, (b, f, *remove));
         }
+        if by_ix.len() == 1 {
+            let (a, (before, after, remove)) = by_ix.into_iter().next().expect("checked len == 1");
+            let kids = &self.nodes[p as usize].children;
+            let mut steps = 0u64;
+            let mut found = None;
+            for (idx, &c) in kids.iter().enumerate().rev() {
+                steps += 1;
+                if c == a {
+                    found = Some(idx);
+                    break;
+                }
+            }
+            crate::cost::tick(steps);
+            let pos = found
+                .ok_or_else(|| Error::Edit("an anchor is not a child of the parent".into()))?;
+            if let Some(u) = &mut self.undo
+                && (p as usize) < u.nodes_len
+            {
+                if !before.is_empty() {
+                    u.ops.push(UndoOp::InsertChildren {
+                        parent: p,
+                        index: pos,
+                        count: before.len(),
+                    });
+                }
+                if remove {
+                    u.ops.push(UndoOp::RemoveChild {
+                        parent: p,
+                        index: pos + before.len(),
+                        child: a,
+                    });
+                }
+                if !after.is_empty() {
+                    u.ops.push(UndoOp::InsertChildren {
+                        parent: p,
+                        index: pos + before.len() + usize::from(!remove),
+                        count: after.len(),
+                    });
+                }
+            }
+            let mut replacement =
+                Vec::with_capacity(before.len() + usize::from(!remove) + after.len());
+            replacement.extend_from_slice(&before);
+            if remove {
+                self.n_mut(a).parent = None;
+            } else {
+                replacement.push(a);
+            }
+            replacement.extend_from_slice(&after);
+            for &k in &before {
+                self.n_mut(k).parent = Some(p);
+            }
+            for &k in &after {
+                self.n_mut(k).parent = Some(p);
+            }
+            self.n_mut(p).children.splice(pos..pos + 1, replacement);
+            self.touch(p, DESCEND);
+            return Ok(());
+        }
         let old = std::mem::take(&mut self.n_mut(p).children);
+        let save_undo = self
+            .undo
+            .as_ref()
+            .is_some_and(|u| (p as usize) < u.nodes_len);
+        let old_backup = save_undo.then(|| old.clone());
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
         let mut kids = Vec::with_capacity(old.len());
         for c in old {
             crate::cost::tick(1);
             match by_ix.remove(&c) {
                 Some((before, after, remove)) => {
+                    if save_undo {
+                        added.extend_from_slice(&before);
+                        added.extend_from_slice(&after);
+                        if remove {
+                            removed.push(c);
+                        }
+                    }
                     kids.extend_from_slice(&before);
                     if remove {
                         self.n_mut(c).parent = None;
@@ -1013,6 +1250,16 @@ impl Tree {
                 }
                 None => kids.push(c),
             }
+        }
+        if let Some(old_children) = old_backup
+            && let Some(u) = &mut self.undo
+        {
+            u.ops.push(UndoOp::RestoreChildren {
+                parent: p,
+                old_children,
+                added,
+                removed,
+            });
         }
         for &k in &kids {
             self.n_mut(k).parent = Some(p);
@@ -1450,18 +1697,56 @@ impl Tree {
 
     fn unlink(&mut self, i: Ix) {
         if let Some(p) = self.n_mut(i).parent.take() {
-            crate::cost::tick(self.n(p).children.len() as u64);
-            self.n_mut(p).children.retain(|&c| c != i);
+            let kids = &mut self.nodes[p as usize].children;
+            let mut steps = 0u64;
+            let mut found = None;
+            for (idx, &c) in kids.iter().enumerate().rev() {
+                steps += 1;
+                if c == i {
+                    found = Some(idx);
+                    break;
+                }
+            }
+            crate::cost::tick(steps);
+            if let Some(pos) = found {
+                kids.remove(pos);
+                if let Some(u) = &mut self.undo
+                    && (p as usize) < u.nodes_len
+                {
+                    u.ops.push(UndoOp::RemoveChild {
+                        parent: p,
+                        index: pos,
+                        child: i,
+                    });
+                }
+            }
             self.touch(p, DESCEND);
         }
     }
 
     fn link(&mut self, parent: Ix, index: Option<usize>, child: Ix) {
         self.n_mut(child).parent = Some(parent);
-        let kids = &mut self.n_mut(parent).children;
-        match index {
-            Some(i) => kids.insert(i.min(kids.len()), child),
-            None => kids.push(child),
+        let kids = &mut self.nodes[parent as usize].children;
+        let pos = match index {
+            Some(i) => {
+                let pos = i.min(kids.len());
+                kids.insert(pos, child);
+                pos
+            }
+            None => {
+                let pos = kids.len();
+                kids.push(child);
+                pos
+            }
+        };
+        if let Some(u) = &mut self.undo
+            && (parent as usize) < u.nodes_len
+        {
+            u.ops.push(UndoOp::InsertChildren {
+                parent,
+                index: pos,
+                count: 1,
+            });
         }
         self.touch(parent, DESCEND);
     }
@@ -1471,12 +1756,16 @@ impl Tree {
     /// stops there.
     fn touch(&mut self, i: Ix, flag: u8) {
         self.edits += 1;
-        self.n_mut(i).flags |= flag;
+        if self.nodes[i as usize].flags & flag == 0 {
+            self.record_flags(i);
+            self.n_mut(i).flags |= flag;
+        }
         let mut cur = self.n(i).parent;
         while let Some(c) = cur {
             if self.n(c).flags & DESCEND != 0 {
                 break;
             }
+            self.record_flags(c);
             self.n_mut(c).flags |= DESCEND;
             cur = self.n(c).parent;
         }

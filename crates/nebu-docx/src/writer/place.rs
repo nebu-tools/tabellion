@@ -95,7 +95,7 @@ pub(crate) fn resolve(
             let Some(body) = t.child(t.root_element(), Some(W), "body")? else {
                 return Err(Error::Invalid("the document has no body".into()));
             };
-            let last = t.elements(body)?.last();
+            let last = t.last_element(body)?;
             let anchor = match last {
                 Some(l) if is_w(t, l, "sectPr")? => Anchor::Before(l),
                 Some(l) => Anchor::After(l),

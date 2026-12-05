@@ -36,6 +36,13 @@ pub(crate) struct Package {
     limits: Limits,
     /// Decompressed bytes read so far.
     read: Cell<u64>,
+    /// Active undo log for one edit call.
+    undo: Option<PackageUndo>,
+}
+
+struct PackageUndo {
+    entries_len: usize,
+    trees: Vec<usize>,
 }
 
 /// The parts of a package as they were, to put back after a failed edit.
@@ -117,6 +124,7 @@ impl Package {
             index,
             limits,
             read: Cell::new(0),
+            undo: None,
         })
     }
 
@@ -147,6 +155,49 @@ impl Package {
         self.entries = s.entries;
         self.index = s.index;
         self.read.set(s.read);
+        self.undo = None;
+    }
+
+    /// Starts recording an undo log for one edit call in O(1).
+    pub(crate) fn begin_undo(&mut self) {
+        self.undo = Some(PackageUndo {
+            entries_len: self.entries.len(),
+            trees: Vec::new(),
+        });
+    }
+
+    /// Commits the active undo log in O(touched parts).
+    pub(crate) fn commit_undo(&mut self) {
+        let Some(u) = self.undo.take() else {
+            return;
+        };
+        for i in u.trees {
+            if let Some(Entry {
+                body: Body::Xml(t), ..
+            }) = self.entries.get_mut(i)
+            {
+                t.commit_undo();
+            }
+        }
+    }
+
+    /// Reverts all edits recorded since [`begin_undo`](Self::begin_undo) in
+    /// O(edits + added parts).
+    pub(crate) fn rollback_undo(&mut self) {
+        let Some(u) = self.undo.take() else {
+            return;
+        };
+        for i in u.trees {
+            if let Some(Entry {
+                body: Body::Xml(t), ..
+            }) = self.entries.get_mut(i)
+            {
+                t.rollback_undo();
+            }
+        }
+        for e in self.entries.drain(u.entries_len..) {
+            self.index.remove(&e.name.to_ascii_lowercase());
+        }
     }
 
     /// What the parsed trees and the list of parts are now. Equal stamps
@@ -241,8 +292,17 @@ impl Package {
             let tree = Tree::parse_with_limits(bytes, &self.limits).map_err(|e| e.in_part(part))?;
             self.entries[i].body = Body::Xml(Box::new(tree));
         }
+        let track = self.undo.as_ref().is_some_and(|u| i < u.entries_len);
         match &mut self.entries[i].body {
-            Body::Xml(t) => Ok(t),
+            Body::Xml(t) => {
+                if track && !t.is_recording_undo() {
+                    t.begin_undo();
+                    if let Some(u) = &mut self.undo {
+                        u.trees.push(i);
+                    }
+                }
+                Ok(t)
+            }
             _ => unreachable!("parsed above"),
         }
     }

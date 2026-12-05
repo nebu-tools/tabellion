@@ -215,6 +215,22 @@ impl Document {
         self.views = None;
     }
 
+    /// Starts recording an undo log on the package for one edit call.
+    pub(crate) fn begin_undo(&mut self) {
+        self.package.begin_undo();
+    }
+
+    /// Commits the active undo log.
+    pub(crate) fn commit_undo(&mut self) {
+        self.package.commit_undo();
+    }
+
+    /// Reverts all package and XML tree mutations since [`begin_undo`](Self::begin_undo).
+    pub(crate) fn rollback_undo(&mut self) {
+        self.package.rollback_undo();
+        self.views = None;
+    }
+
     /// The stamp of the parsed trees and the list of parts.
     pub(crate) fn stamp(&self) -> Vec<(u64, u64)> {
         self.package.stamp()

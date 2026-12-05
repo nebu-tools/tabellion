@@ -41,7 +41,8 @@ pub use document::{Document, Relationship, Target};
 pub use view::*;
 pub use writer::revise;
 pub use writer::{
-    Captions, Inserted, Place, Role, RoleSource, Roles, TableStyle, Track, WriteOptions,
+    Captions, EditSession, Inserted, Place, Role, RoleSource, Roles, TableStyle, Track,
+    WriteOptions,
 };
 
 /// Namespaces that callers of this crate meet.

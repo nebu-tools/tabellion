@@ -102,7 +102,7 @@ pub(crate) fn field(code: &str, result: &str, result_rpr: &str) -> String {
     )
 }
 
-impl Session<'_> {
+impl Session<'_, '_> {
     pub(crate) fn para_id(&mut self, ctx: &Ctx) -> String {
         if ctx.para_ids {
             format!(" w14:paraId=\"{:08X}\"", self.ids.para())
@@ -117,9 +117,11 @@ impl Session<'_> {
         role: Role,
     ) -> Result<Option<String>, Error> {
         let roles = self.opts.roles.clone();
-        self.book
+        let state = &mut *self.state;
+        state
+            .book
             .role(doc, &roles, role, &mut |doc, src, kind, target| {
-                rel_in(&mut self.rels, doc, src, kind, target)
+                rel_in(&mut state.rels, &mut state.rels_undo, doc, src, kind, target)
             })
     }
 
@@ -129,9 +131,11 @@ impl Session<'_> {
         name: &str,
     ) -> Result<String, Error> {
         let defs = self.opts.table_styles.clone();
-        self.book
+        let state = &mut *self.state;
+        state
+            .book
             .table_style(doc, &defs, name, &mut |doc, src, kind, target| {
-                rel_in(&mut self.rels, doc, src, kind, target)
+                rel_in(&mut state.rels, &mut state.rels_undo, doc, src, kind, target)
             })
     }
 
@@ -609,7 +613,8 @@ impl Session<'_> {
         kind: &str,
         target: Target<'_>,
     ) -> Result<String, Error> {
-        rel_in(&mut self.rels, doc, source, kind, target)
+        let state = &mut *self.state;
+        rel_in(&mut state.rels, &mut state.rels_undo, doc, source, kind, target)
     }
 
     /// A picture as a run.
@@ -626,6 +631,7 @@ impl Session<'_> {
 
 pub(crate) fn rel_in(
     rels: &mut std::collections::HashMap<String, (u64, std::collections::HashMap<String, String>)>,
+    rels_undo: &mut Vec<(String, u64, String)>,
     doc: &mut Document,
     source: &str,
     kind: &str,
@@ -671,9 +677,11 @@ pub(crate) fn rel_in(
     if let Some(id) = known.get(&k) {
         return Ok(id.clone());
     }
-    let id = format!("rId{next}");
+    let old_next = *next;
+    let id = format!("rId{old_next}");
     doc.add_relationship_as(source, &id, kind, target)?;
     *next += 1;
-    known.insert(k, id.clone());
+    known.insert(k.clone(), id.clone());
+    rels_undo.push((src, old_next, k));
     Ok(id)
 }

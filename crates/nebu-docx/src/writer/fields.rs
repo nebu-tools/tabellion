@@ -34,7 +34,7 @@ use crate::view::BlockKind;
 use crate::xml::{NodeId, Tree};
 use crate::{Document, Error, ns};
 
-use super::session::Session;
+use super::session::SessionState;
 
 const W: &str = ns::W;
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
@@ -628,7 +628,7 @@ fn collect(
 /// after it: an insertion of nothing otherwise changes nothing.
 pub(crate) fn update(
     doc: &mut Document,
-    s: &Session<'_>,
+    s: &SessionState,
     nodes: &[Vec<NodeId>],
     deleted: &[NodeId],
 ) -> Result<usize, Error> {
