@@ -708,9 +708,9 @@ struct StyleRaw {
     num_ids: Vec<String>,
 }
 
-pub(super) struct PkgBridge {
-    pub old_rels: HashMap<String, RelInfo>,
-    pub new_rels: HashMap<String, RelInfo>,
+pub(crate) struct PkgBridge {
+    pub(super) old_rels: HashMap<String, RelInfo>,
+    pub(super) new_rels: HashMap<String, RelInfo>,
     next_rid: u64,
     used_rids: HashSet<String>,
     used_parts: HashSet<String>,
@@ -723,8 +723,8 @@ pub(super) struct PkgBridge {
     pub styles_differ: bool,
     old_styles_part: Option<String>,
     new_styles_part: Option<String>,
-    pub old_style_catalog: StyleCatalog,
-    pub new_style_catalog: StyleCatalog,
+    pub(super) old_style_catalog: StyleCatalog,
+    pub(super) new_style_catalog: StyleCatalog,
     old_style_raw: HashMap<String, StyleRaw>,
     new_style_raw: HashMap<String, StyleRaw>,
     used_style_ids: HashSet<String>,
@@ -774,7 +774,7 @@ pub(super) struct PkgBridge {
 }
 
 impl PkgBridge {
-    pub(super) fn new(
+    pub(crate) fn new(
         old_doc: &mut Document,
         new_doc: &mut Document,
         old_main: &str,
@@ -1012,7 +1012,7 @@ impl PkgBridge {
 
     /// Imports or reuses a relationship from `old_doc`'s main part in `out_doc`,
     /// returning the `rId` to write into the imported XML node.
-    pub(super) fn import_rel(&mut self, old_rid: &str) -> Option<String> {
+    pub(crate) fn import_rel(&mut self, old_rid: &str) -> Option<String> {
         if let Some(mapped) = self.imported_rels.get(old_rid) {
             return Some(mapped.clone());
         }
@@ -1183,7 +1183,7 @@ impl PkgBridge {
     /// numbering), reuses it. Otherwise imports the old definition (under the
     /// same ID if free, or a fresh `<id>_old<k>` ID on collision) and
     /// recursively remaps its dependency chain.
-    pub(super) fn map_style_id(&mut self, style_id: &str) -> String {
+    pub(crate) fn map_style_id(&mut self, style_id: &str) -> String {
         if !self.styles_differ || style_id.is_empty() {
             return style_id.to_string();
         }
@@ -1234,7 +1234,7 @@ impl PkgBridge {
     /// If `new` defines the same `numId` with an identical effective numbering
     /// definition, reuses it. Otherwise imports the old definition under the
     /// same ID (if free) or a newly allocated unique `numId`.
-    pub(super) fn map_num_id(&mut self, num_id: &str) -> String {
+    pub(crate) fn map_num_id(&mut self, num_id: &str) -> String {
         if num_id == "0" || num_id.is_empty() {
             return num_id.to_string();
         }
@@ -1270,7 +1270,7 @@ impl PkgBridge {
         target_id
     }
 
-    pub(super) fn map_footnote_id(&mut self, old_id: &str) -> String {
+    pub(crate) fn map_footnote_id(&mut self, old_id: &str) -> String {
         if let Some(mapped) = self.footnote_map.get(old_id) {
             return mapped.clone();
         }
@@ -1296,7 +1296,7 @@ impl PkgBridge {
         new_id
     }
 
-    pub(super) fn map_endnote_id(&mut self, old_id: &str) -> String {
+    pub(crate) fn map_endnote_id(&mut self, old_id: &str) -> String {
         if let Some(mapped) = self.endnote_map.get(old_id) {
             return mapped.clone();
         }
@@ -1322,7 +1322,7 @@ impl PkgBridge {
         new_id
     }
 
-    pub(super) fn map_comment_id(&mut self, old_id: &str) -> String {
+    pub(crate) fn map_comment_id(&mut self, old_id: &str) -> String {
         if let Some(mapped) = self.comment_map.get(old_id) {
             return mapped.clone();
         }
@@ -1348,7 +1348,7 @@ impl PkgBridge {
         new_id
     }
 
-    pub(super) fn map_bookmark_start(
+    pub(crate) fn map_bookmark_start(
         &mut self,
         old_id: &str,
         old_name: Option<&str>,
@@ -1393,7 +1393,7 @@ impl PkgBridge {
         (new_id, new_name)
     }
 
-    pub(super) fn map_bookmark_end(&self, old_id: &str) -> Option<String> {
+    pub(crate) fn map_bookmark_end(&self, old_id: &str) -> Option<String> {
         self.bookmark_id_map.get(old_id).cloned()
     }
 
@@ -1495,7 +1495,7 @@ impl PkgBridge {
 
     /// Applies all queued package imports (parts, relationships, notes,
     /// comments, styles, numbering) to `out_doc`.
-    pub(super) fn apply_pending(
+    pub(crate) fn apply_pending(
         &mut self,
         old_doc: &mut Document,
         out_doc: &mut Document,

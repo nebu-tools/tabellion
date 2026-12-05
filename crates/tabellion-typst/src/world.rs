@@ -58,8 +58,47 @@ fn no_layout(
     typst_library::diag::bail!(content.span(), "this needs a page layout, which Word does")
 }
 
-static LIBRARY: LazyLock<LazyHash<Library>> =
-    LazyLock::new(|| LazyHash::new(LibraryBuilder::from_routines(&ROUTINES).build()));
+static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
+    use typst_library::foundations::NativeElement;
+
+    let mut lib = LibraryBuilder::from_routines(&ROUTINES).build();
+    let keep_fn = typst_library::foundations::NativeFuncData {
+        function: typst_library::foundations::NativeFuncPtr(&|_, _, args| {
+            let id: ecow::EcoString = args.expect("block id")?;
+            args.clone().finish()?;
+            let mut dict = typst_library::foundations::Dict::new();
+            dict.insert(
+                "tabellion-keep".into(),
+                typst_library::foundations::Value::Str(id.into()),
+            );
+            let elem = typst_library::introspection::MetadataElem::new(
+                typst_library::foundations::Value::Dict(dict),
+            )
+            .pack()
+            .labelled(
+                typst_library::foundations::Label::new(typst_utils::PicoStr::intern(
+                    "tabellion-keep",
+                ))
+                .expect("valid keep marker label"),
+            );
+            Ok(typst_library::foundations::Value::Content(elem))
+        }),
+        name: "keep",
+        title: "Keep",
+        docs: "Keep a block from the source Word document byte-for-byte by its stable block id.",
+        def_site: None,
+        keywords: &[],
+        contextual: false,
+        scope: LazyLock::new(&typst_library::foundations::Scope::new),
+        params: LazyLock::new(&Vec::new),
+        returns: LazyLock::new(&|| typst_library::foundations::CastInfo::Any),
+    };
+    let leaked: &'static typst_library::foundations::NativeFuncData = Box::leak(Box::new(keep_fn));
+    lib.global
+        .scope_mut()
+        .define("keep", typst_library::foundations::Func::from(leaked));
+    LazyHash::new(lib)
+});
 
 static BOOK: LazyLock<LazyHash<FontBook>> = LazyLock::new(|| LazyHash::new(FontBook::new()));
 

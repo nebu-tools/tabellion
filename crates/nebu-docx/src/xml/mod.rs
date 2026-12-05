@@ -571,6 +571,13 @@ impl Tree {
         }
     }
 
+    /// Serializes a single node and its subtree as self-contained XML with
+    /// any namespace declarations it needs.
+    pub(crate) fn serialize_node(&self, id: NodeId) -> Result<String, Error> {
+        let ix = self.ix(id)?;
+        Ok(write::write_subtree(self, ix))
+    }
+
     /// Writes the tree. A tree that nobody changed gives back exactly the
     /// bytes it was parsed from.
     pub fn to_bytes(&self) -> Vec<u8> {

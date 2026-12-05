@@ -62,6 +62,9 @@
         },
         {
           "$ref": "#/$defs/raw_block"
+        },
+        {
+          "$ref": "#/$defs/keep_block"
         }
       ]
     },
@@ -435,6 +438,24 @@
       "required": [
         "type",
         "xml"
+      ],
+      "additionalProperties": false
+    },
+    "keep_block": {
+      "description": "Reference to a block in a source document to copy byte-for-byte (e.g. a content control or text box).",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "keep"
+        },
+        "id": {
+          "description": "Stable block id (p:HEX, t:HEX, or #INDEX).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
       ],
       "additionalProperties": false
     },

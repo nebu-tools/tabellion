@@ -582,6 +582,9 @@ fn every_property_of_the_schema_is_written_by_the_code() {
                 caption: None,
                 label: None,
             }),
+            Block::Keep {
+                id: "p:00000001".into(),
+            },
         ],
         table_styles: vec![TableStyleDef {
             borders: TableBorders {

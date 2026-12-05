@@ -386,6 +386,32 @@ impl Session<'_, '_> {
                 }
                 Ok(xml.clone())
             }
+            Block::Keep { id } => {
+                if ctx.story != StoryKind::Main || ctx.in_cell || ctx.in_box {
+                    return Err(invalid(
+                        path,
+                        format!("a keep block cannot stand in {}", ctx.place),
+                    ));
+                }
+                let block_id: crate::view::BlockId = id
+                    .parse()
+                    .map_err(|e| invalid(path, format!("invalid keep block id {id:?}: {e}")))?;
+                let found_node = doc
+                    .views()?
+                    .locate(&crate::view::Locator::block(block_id))
+                    .map(|b| b.node)
+                    .map_err(|_| {
+                        invalid(
+                            path,
+                            format!(
+                                "keep block {id:?} was not found in the target document; use `tabellion convert` with `--source`"
+                            ),
+                        )
+                    })?;
+                let main = doc.main_part().to_string();
+                let tree = doc.xml(&main)?;
+                tree.serialize_node(found_node)
+            }
         }
     }
 

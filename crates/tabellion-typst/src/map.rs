@@ -37,6 +37,8 @@ use crate::{Cx, Error, Warning};
 
 /// The label of the marker `styled-table` puts before its table.
 const STYLE_MARKER: &str = "tabellion-table-style";
+/// The label of the marker `keep("...")` puts in block position.
+const KEEP_MARKER: &str = "tabellion-keep";
 
 /// How text is formatted around a point: the marks of enclosing elements
 /// (strong, emph, underline …) and the baseline to compare styles with.
@@ -204,6 +206,11 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             let mut para = Para::default();
             for (c, s) in pairs {
                 if let Some(tag) = c.to_packed::<TagElem>() {
+                    if let Some(keep_id) = this.keep_marker(tag)? {
+                        para.flush(&mut blocks);
+                        blocks.push(Block::Keep { id: keep_id });
+                        continue;
+                    }
                     if this.marker(tag, s)? {
                         para.flush(&mut blocks);
                     }
@@ -422,6 +429,41 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         Ok(false)
     }
 
+    /// Reads a `#keep("...")` marker tag, returning the validated block id.
+    fn keep_marker(&mut self, tag: &Packed<TagElem>) -> Result<Option<String>, Error> {
+        let typst_library::introspection::Tag::Start(elem, _) = &tag.tag else {
+            return Ok(None);
+        };
+        let Some(meta) = elem.to_packed::<MetadataElem>() else {
+            return Ok(None);
+        };
+        if elem.label().map(|l| l.resolve().as_str() == KEEP_MARKER) != Some(true) {
+            return Ok(None);
+        }
+        let id = match &meta.value {
+            Value::Dict(dict) => match dict.get("tabellion-keep").ok() {
+                Some(Value::Str(s)) => s.to_string(),
+                _ => {
+                    return Err(Error::Typst {
+                        place: self.cx.place(elem.span()),
+                        message: "keep needs a block id string".into(),
+                    });
+                }
+            },
+            _ => {
+                return Err(Error::Typst {
+                    place: self.cx.place(elem.span()),
+                    message: "keep needs a block id string".into(),
+                });
+            }
+        };
+        id.parse::<nebu_docx::BlockId>().map_err(|e| Error::Typst {
+            place: self.cx.place(elem.span()),
+            message: format!("invalid keep block id: {e}"),
+        })?;
+        Ok(Some(id))
+    }
+
     /// Reads the marker `styled-table` puts before its table, which
     /// realisation hands over in the start tag of the metadata. True if
     /// the tag was one.
@@ -474,7 +516,10 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
     ) -> Result<(), Error> {
         self.descend(content.span(), |this| {
             for (c, s) in this.realize(content, styles)? {
-                if c.is::<TagElem>() {
+                if let Some(tag) = c.to_packed::<TagElem>() {
+                    if this.keep_marker(tag)?.is_some() {
+                        return Err(this.unsupported(c.span(), format!("`keep` in {within}")));
+                    }
                     continue;
                 }
                 if c.is::<ParbreakElem>() {

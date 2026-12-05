@@ -17,9 +17,9 @@
 
 mod build;
 pub mod compare;
-mod compare_pkg;
+pub(crate) mod compare_pkg;
 mod fields;
-mod ids;
+pub(crate) mod ids;
 pub(crate) mod media;
 mod notes;
 mod numbering;
