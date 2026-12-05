@@ -177,6 +177,12 @@
         },
         "list": {
           "$ref": "#/$defs/list"
+        },
+        "extra_lists": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/list"
+          }
         }
       },
       "required": [],

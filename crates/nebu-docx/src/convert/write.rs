@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use crate::content::{Block, Content};
 use crate::view::{BlockId, Locator};
 use crate::writer::compare_pkg::{
-    KeepIdState, PkgBridge, collect_root_ignorable, collect_story_parts, is_revision_id_elem,
-    merge_root_ignorable, remap_bookmark_refs,
+    BookmarkRefRemapper, KeepIdState, PkgBridge, collect_root_ignorable, collect_story_parts,
+    is_revision_id_elem, merge_root_ignorable,
 };
 use crate::writer::ids::Ids;
 use crate::writer::{Inserted, Place, WriteOptions};
@@ -47,6 +47,7 @@ struct BookmarkPlan {
     end_allocs: HashMap<(usize, NodeId), String>,
     unclosed_after_block: HashMap<usize, Vec<String>>,
     block_renamed: Vec<HashMap<String, String>>,
+    has_any_renames: bool,
 }
 
 impl BookmarkPlan {
@@ -59,15 +60,27 @@ impl BookmarkPlan {
         let mut start_allocs: HashMap<(usize, NodeId), (String, Option<String>)> = HashMap::new();
         let mut end_allocs: HashMap<(usize, NodeId), String> = HashMap::new();
         let mut unclosed_after_block: HashMap<usize, Vec<String>> = HashMap::new();
-        let mut block_renamed: Vec<HashMap<String, String>> = Vec::with_capacity(keep_nodes.len());
+
+        // Source body order lets us distinguish forward references from
+        // backward references when the same pair of source blocks is kept
+        // multiple times.
+        let mut src_order: HashMap<NodeId, usize> = HashMap::new();
+        if let Some(body) = src_tree.child(src_tree.root_element(), Some(W), "body")? {
+            for (pos, ch) in src_tree.children(body)?.enumerate() {
+                src_order.insert(ch, pos);
+            }
+        }
 
         // Maps source bookmark id -> (opening keep_idx, allocated new_id).
         let mut open: HashMap<String, (usize, String)> = HashMap::new();
-        // Latest renamed bookmark mapping across earlier kept blocks.
-        let mut latest_renamed: HashMap<String, String> = HashMap::new();
+        // Maps original bookmark name -> Vec<(keep_idx, def_src_pos, mapped_name)>
+        // across ALL selected kept blocks (including unchanged definitions so
+        // repeated instances pick the exact instance they belong to).
+        let mut defs: HashMap<String, Vec<(usize, usize, String)>> = HashMap::new();
+        let mut has_any_renames = false;
 
         for (keep_idx, &root) in keep_nodes.iter().enumerate() {
-            let mut local_renamed: HashMap<String, String> = HashMap::new();
+            let def_pos = src_order.get(&root).copied().unwrap_or(keep_idx);
             let nodes: Vec<NodeId> = std::iter::once(root)
                 .chain(src_tree.descendants(root)?)
                 .collect();
@@ -98,9 +111,13 @@ impl BookmarkPlan {
                     let new_name = old_name.as_deref().map(|nm| {
                         let mapped = keep_state.alloc_bookmark_name(nm);
                         if mapped != nm {
-                            local_renamed.insert(nm.to_string(), mapped.clone());
-                            latest_renamed.insert(nm.to_string(), mapped.clone());
+                            has_any_renames = true;
                         }
+                        defs.entry(nm.to_string()).or_default().push((
+                            keep_idx,
+                            def_pos,
+                            mapped.clone(),
+                        ));
                         mapped
                     });
                     open.insert(old_id, (keep_idx, new_id.clone()));
@@ -115,8 +132,48 @@ impl BookmarkPlan {
                     }
                 }
             }
-            let mut effective = latest_renamed.clone();
-            effective.extend(local_renamed);
+        }
+
+        // Resolve per-block bookmark reference mappings across the complete
+        // kept selection (supporting forward, backward, same-block, and
+        // repeated-instance references).
+        let mut block_renamed: Vec<HashMap<String, String>> = Vec::with_capacity(keep_nodes.len());
+        for (keep_idx, &root) in keep_nodes.iter().enumerate() {
+            let mut effective: HashMap<String, String> = HashMap::new();
+            if has_any_renames {
+                let ref_pos = src_order.get(&root).copied().unwrap_or(keep_idx);
+                for (old_name, occs) in &defs {
+                    let chosen = if let Some((_, _, mapped)) =
+                        occs.iter().find(|(d_idx, _, _)| *d_idx == keep_idx)
+                    {
+                        mapped
+                    } else if occs.len() == 1 {
+                        &occs[0].2
+                    } else {
+                        let def_pos = occs[0].1;
+                        if ref_pos < def_pos {
+                            // Forward reference in the source: bind to the nearest
+                            // following kept instance, else the nearest preceding one.
+                            occs.iter()
+                                .find(|(d_idx, _, _)| *d_idx >= keep_idx)
+                                .or_else(|| occs.iter().rfind(|(d_idx, _, _)| *d_idx < keep_idx))
+                                .map(|(_, _, m)| m)
+                                .unwrap()
+                        } else {
+                            // Backward reference in the source: bind to the nearest
+                            // preceding kept instance, else the nearest following one.
+                            occs.iter()
+                                .rfind(|(d_idx, _, _)| *d_idx <= keep_idx)
+                                .or_else(|| occs.iter().find(|(d_idx, _, _)| *d_idx > keep_idx))
+                                .map(|(_, _, m)| m)
+                                .unwrap()
+                        }
+                    };
+                    if chosen != old_name {
+                        effective.insert(old_name.clone(), chosen.clone());
+                    }
+                }
+            }
             block_renamed.push(effective);
         }
 
@@ -135,6 +192,7 @@ impl BookmarkPlan {
             end_allocs,
             unclosed_after_block,
             block_renamed,
+            has_any_renames,
         })
     }
 }
@@ -254,6 +312,8 @@ pub fn write_to_document(
                 .collect();
             let bm_plan = BookmarkPlan::build(src_tree, &keep_nodes, &mut keep_state, &mut ids)?;
             let mut needed_ignorable: Vec<(String, String)> = Vec::new();
+            let mut remapper = BookmarkRefRemapper::new();
+            let empty_renamed: HashMap<String, String> = HashMap::new();
 
             for (keep_idx, (&src_node, &sentinel)) in
                 keep_nodes.iter().zip(sentinel_nodes.iter()).enumerate()
@@ -274,10 +334,12 @@ pub fn write_to_document(
                 else {
                     return Err(Error::Invalid("failed to import kept block".into()));
                 };
-                if let Some(renamed) = bm_plan.block_renamed.get(keep_idx)
-                    && !renamed.is_empty()
-                {
-                    remap_bookmark_refs(tpl_tree, imported, renamed)?;
+                if bm_plan.has_any_renames {
+                    let renamed = bm_plan
+                        .block_renamed
+                        .get(keep_idx)
+                        .unwrap_or(&empty_renamed);
+                    remapper.remap_subtree(tpl_tree, imported, renamed)?;
                 }
                 tpl_tree.insert_before(sentinel, imported)?;
                 if let Some(unclosed) = bm_plan.unclosed_after_block.get(&keep_idx) {
@@ -289,6 +351,9 @@ pub fn write_to_document(
                 }
                 tpl_tree.detach(sentinel)?;
                 imported_nodes.push(imported);
+            }
+            if bm_plan.has_any_renames {
+                remapper.finish(tpl_tree)?;
             }
 
             if !needed_ignorable.is_empty() {

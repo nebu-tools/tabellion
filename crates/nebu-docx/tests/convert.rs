@@ -2096,3 +2096,185 @@ fn r2_p2_7_unsupported_math_in_cell_triggers_table_keep() {
     );
     assert!(!typ.contains("[$$]"), "empty equation emitted: {typ}");
 }
+
+#[test]
+fn r3_p1_1_forward_bookmark_refs_and_repeated_pairs() {
+    let mut src = template();
+    let main = src.main_part().to_string();
+    {
+        let tree = src.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        // Paragraph #0 forward-references bookmark `_Ref_sec-title` defined in #1.
+        let xml = concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>"#,
+            r#"<w:fldSimple w:instr=" REF _Ref_sec-title "><w:r><w:t>Kept</w:t></w:r></w:fldSimple></w:p>"#,
+            r#"<w:p><w:bookmarkStart w:id="10" w:name="_Ref_sec-title"/><w:r><w:t>Kept</w:t></w:r><w:bookmarkEnd w:id="10"/></w:p>"#
+        );
+        let nodes = tree
+            .parse_fragment(
+                xml,
+                &[
+                    ("w", ns::W),
+                    ("xml", "http://www.w3.org/XML/1998/namespace"),
+                ],
+            )
+            .unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut src, "r3 forward-ref source");
+
+    // Single forward-reference pair with a colliding generated heading label `sec-title`.
+    let content_single = Content {
+        blocks: vec![
+            Block::Heading {
+                level: 1,
+                content: vec![Inline::text("New heading")],
+                label: Some("sec-title".into()),
+            },
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#1".into() },
+        ],
+        table_styles: vec![],
+    };
+    let mut out_single = template();
+    write_to_document(
+        &mut out_single,
+        Some(&mut src),
+        &content_single,
+        &WriteOptions::default(),
+    )
+    .unwrap();
+    assert_xsd_valid(&mut out_single, "r3 forward-ref single output");
+    let out_main = out_single.main_part().to_string();
+    let out_xml = String::from_utf8(out_single.xml(&out_main).unwrap().to_bytes()).unwrap();
+    assert!(
+        out_xml.contains("REF _Ref_sec-title_keep1"),
+        "forward REF was not remapped: {out_xml}"
+    );
+    let text = out_single.views().unwrap().text(&Default::default());
+    assert!(
+        text.contains("See Kept"),
+        "forward REF resolved to wrong heading: {text:?}"
+    );
+
+    // Repeated forward-reference pairs `[#0, #1, #0, #1]`: first #0 targets `_keep1`,
+    // second #0 targets `_keep2`.
+    let content_rep = Content {
+        blocks: vec![
+            Block::Heading {
+                level: 1,
+                content: vec![Inline::text("New heading")],
+                label: Some("sec-title".into()),
+            },
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#1".into() },
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#1".into() },
+        ],
+        table_styles: vec![],
+    };
+    let mut out_rep = template();
+    write_to_document(
+        &mut out_rep,
+        Some(&mut src),
+        &content_rep,
+        &WriteOptions::default(),
+    )
+    .unwrap();
+    assert_xsd_valid(&mut out_rep, "r3 forward-ref repeated output");
+    let rep_main = out_rep.main_part().to_string();
+    let rep_xml = String::from_utf8(out_rep.xml(&rep_main).unwrap().to_bytes()).unwrap();
+    assert!(
+        rep_xml.contains("REF _Ref_sec-title_keep1")
+            && rep_xml.contains("REF _Ref_sec-title_keep2"),
+        "repeated forward REFs did not bind to distinct instances: {rep_xml}"
+    );
+}
+
+#[test]
+fn r3_p1_2_complex_field_spanning_kept_blocks() {
+    let mut src = template();
+    let main = src.main_part().to_string();
+    {
+        let tree = src.xml(&main).unwrap();
+        let body = tree
+            .child(tree.root_element(), Some(ns::W), "body")
+            .unwrap()
+            .unwrap();
+        let sect = tree.child(body, Some(ns::W), "sectPr").unwrap();
+        let existing: Vec<_> = tree.children(body).unwrap().collect();
+        for ch in existing {
+            if Some(ch) != sect {
+                tree.detach(ch).unwrap();
+            }
+        }
+        // #0 defines `_Ref_sec-title`; #1 opens a complex field with ` REF _Ref_sec-`,
+        // and #2 continues `title `, separates, holds the result, and closes `end`.
+        let xml = concat!(
+            r#"<w:p><w:bookmarkStart w:id="10" w:name="_Ref_sec-title"/><w:r><w:t>Kept</w:t></w:r><w:bookmarkEnd w:id="10"/></w:p>"#,
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF _Ref_sec-</w:instrText></w:r></w:p>"#,
+            r#"<w:p><w:r><w:instrText xml:space="preserve">title </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>stale</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+        );
+        let nodes = tree
+            .parse_fragment(
+                xml,
+                &[
+                    ("w", ns::W),
+                    ("xml", "http://www.w3.org/XML/1998/namespace"),
+                ],
+            )
+            .unwrap();
+        for n in nodes {
+            if let Some(s) = sect {
+                tree.insert_before(s, n).unwrap();
+            } else {
+                tree.append(body, n).unwrap();
+            }
+        }
+    }
+    assert_xsd_valid(&mut src, "r3 cross-block field source");
+
+    let content = Content {
+        blocks: vec![
+            Block::Heading {
+                level: 1,
+                content: vec![Inline::text("New heading")],
+                label: Some("sec-title".into()),
+            },
+            Block::Keep { id: "#0".into() },
+            Block::Keep { id: "#1".into() },
+            Block::Keep { id: "#2".into() },
+        ],
+        table_styles: vec![],
+    };
+    let mut out = template();
+    write_to_document(&mut out, Some(&mut src), &content, &WriteOptions::default()).unwrap();
+    assert_xsd_valid(&mut out, "r3 cross-block field output");
+    let out_main = out.main_part().to_string();
+    let out_xml = String::from_utf8(out.xml(&out_main).unwrap().to_bytes()).unwrap();
+    assert!(
+        out_xml.contains("REF _Ref_sec-title_keep1"),
+        "cross-block complex field was not remapped: {out_xml}"
+    );
+    let text = out.views().unwrap().text(&Default::default());
+    assert!(
+        !text.contains("New heading\nKept\nNew heading") && text.matches("Kept").count() >= 2,
+        "cross-block REF resolved to wrong heading: {text:?}"
+    );
+}

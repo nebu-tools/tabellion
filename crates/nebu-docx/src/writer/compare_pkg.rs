@@ -2954,6 +2954,126 @@ impl KeepIdState {
 struct FieldFrame {
     in_instr: bool,
     instr_nodes: Vec<(NodeId, NodeId, String)>,
+    renamed: HashMap<String, String>,
+}
+
+/// Stateful remapper for bookmark targets (`w:hyperlink/@w:anchor`,
+/// `w:fldSimple/@w:instr`, and complex fields split or nested across
+/// `w:fldChar`/`w:instrText` runs — including fields spanning multiple kept
+/// blocks in document order).
+pub(crate) struct BookmarkRefRemapper {
+    stack: Vec<FieldFrame>,
+}
+
+impl BookmarkRefRemapper {
+    pub(crate) fn new() -> Self {
+        Self { stack: Vec::new() }
+    }
+
+    pub(crate) fn remap_subtree(
+        &mut self,
+        tree: &mut Tree,
+        root: NodeId,
+        renamed: &HashMap<String, String>,
+    ) -> Result<(), Error> {
+        if renamed.is_empty() && self.stack.is_empty() {
+            return Ok(());
+        }
+        let nodes: Vec<NodeId> = std::iter::once(root)
+            .chain(tree.descendants(root)?)
+            .collect();
+        for n in nodes {
+            let Some(name) = tree.name(n)? else { continue };
+            if name.namespace != Some(W) {
+                continue;
+            }
+            match name.local {
+                "hyperlink" => {
+                    if let Some(anchor) = tree
+                        .attribute(n, Some(W), "anchor")?
+                        .map(|v| v.into_owned())
+                        && let Some(new_name) = renamed.get(&anchor)
+                    {
+                        tree.set_attribute(n, Some(W), "w:anchor", new_name)?;
+                    }
+                }
+                "fldSimple" => {
+                    if let Some(instr) =
+                        tree.attribute(n, Some(W), "instr")?.map(|v| v.into_owned())
+                        && let Some(updated) = rewrite_field_instr(&instr, renamed)
+                    {
+                        tree.set_attribute(n, Some(W), "w:instr", &updated)?;
+                    }
+                }
+                "fldChar" => {
+                    let kind = tree
+                        .attribute(n, Some(W), "fldCharType")?
+                        .map(|v| v.into_owned());
+                    match kind.as_deref() {
+                        Some("begin") => {
+                            self.stack.push(FieldFrame {
+                                in_instr: true,
+                                instr_nodes: Vec::new(),
+                                renamed: renamed.clone(),
+                            });
+                        }
+                        Some("separate") => {
+                            if let Some(top) = self.stack.last_mut()
+                                && top.in_instr
+                            {
+                                top.in_instr = false;
+                                for (k, v) in renamed {
+                                    top.renamed.entry(k.clone()).or_insert_with(|| v.clone());
+                                }
+                                flush_field_instr_nodes(tree, &top.instr_nodes, &top.renamed)?;
+                            }
+                        }
+                        Some("end") => {
+                            if let Some(mut top) = self.stack.pop()
+                                && top.in_instr
+                            {
+                                for (k, v) in renamed {
+                                    top.renamed.entry(k.clone()).or_insert_with(|| v.clone());
+                                }
+                                flush_field_instr_nodes(tree, &top.instr_nodes, &top.renamed)?;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                "instrText" => {
+                    let kids: Vec<NodeId> = tree.children(n)?.collect();
+                    for k in kids {
+                        if tree.kind(k)? == NodeKind::Text
+                            && let Some(txt) = tree.text(k)?.map(|v| v.into_owned())
+                        {
+                            if let Some(top) = self.stack.last_mut() {
+                                if top.in_instr {
+                                    for (rk, rv) in renamed {
+                                        top.renamed.entry(rk.clone()).or_insert_with(|| rv.clone());
+                                    }
+                                    top.instr_nodes.push((n, k, txt));
+                                }
+                            } else if let Some(updated) = rewrite_field_instr(&txt, renamed) {
+                                tree.set_text(k, &updated)?;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self, tree: &mut Tree) -> Result<(), Error> {
+        while let Some(top) = self.stack.pop() {
+            if top.in_instr {
+                flush_field_instr_nodes(tree, &top.instr_nodes, &top.renamed)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Remaps internal bookmark targets (`w:hyperlink/@w:anchor`, `w:fldSimple/@w:instr`,
@@ -2967,86 +3087,9 @@ pub(crate) fn remap_bookmark_refs(
     if renamed.is_empty() {
         return Ok(());
     }
-    let nodes: Vec<NodeId> = std::iter::once(root)
-        .chain(tree.descendants(root)?)
-        .collect();
-    let mut stack: Vec<FieldFrame> = Vec::new();
-    for n in nodes {
-        let Some(name) = tree.name(n)? else { continue };
-        if name.namespace != Some(W) {
-            continue;
-        }
-        match name.local {
-            "hyperlink" => {
-                if let Some(anchor) = tree
-                    .attribute(n, Some(W), "anchor")?
-                    .map(|v| v.into_owned())
-                    && let Some(new_name) = renamed.get(&anchor)
-                {
-                    tree.set_attribute(n, Some(W), "w:anchor", new_name)?;
-                }
-            }
-            "fldSimple" => {
-                if let Some(instr) = tree.attribute(n, Some(W), "instr")?.map(|v| v.into_owned())
-                    && let Some(updated) = rewrite_field_instr(&instr, renamed)
-                {
-                    tree.set_attribute(n, Some(W), "w:instr", &updated)?;
-                }
-            }
-            "fldChar" => {
-                let kind = tree
-                    .attribute(n, Some(W), "fldCharType")?
-                    .map(|v| v.into_owned());
-                match kind.as_deref() {
-                    Some("begin") => {
-                        stack.push(FieldFrame {
-                            in_instr: true,
-                            instr_nodes: Vec::new(),
-                        });
-                    }
-                    Some("separate") => {
-                        if let Some(top) = stack.last_mut()
-                            && top.in_instr
-                        {
-                            top.in_instr = false;
-                            flush_field_instr_nodes(tree, &top.instr_nodes, renamed)?;
-                        }
-                    }
-                    Some("end") => {
-                        if let Some(top) = stack.pop()
-                            && top.in_instr
-                        {
-                            flush_field_instr_nodes(tree, &top.instr_nodes, renamed)?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            "instrText" => {
-                let kids: Vec<NodeId> = tree.children(n)?.collect();
-                for k in kids {
-                    if tree.kind(k)? == NodeKind::Text
-                        && let Some(txt) = tree.text(k)?.map(|v| v.into_owned())
-                    {
-                        if let Some(top) = stack.last_mut() {
-                            if top.in_instr {
-                                top.instr_nodes.push((n, k, txt));
-                            }
-                        } else if let Some(updated) = rewrite_field_instr(&txt, renamed) {
-                            tree.set_text(k, &updated)?;
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    while let Some(top) = stack.pop() {
-        if top.in_instr {
-            flush_field_instr_nodes(tree, &top.instr_nodes, renamed)?;
-        }
-    }
-    Ok(())
+    let mut remapper = BookmarkRefRemapper::new();
+    remapper.remap_subtree(tree, root, renamed)?;
+    remapper.finish(tree)
 }
 
 fn flush_field_instr_nodes(

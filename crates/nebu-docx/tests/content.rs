@@ -182,11 +182,15 @@ fn list(depth: u32) -> BoxedStrategy<List> {
             })
             .boxed()
     } else {
-        (inlines(false), prop::option::of(list(depth - 1)))
-            .prop_map(|(content, l)| ListItem {
+        (
+            inlines(false),
+            prop::option::of(list(depth - 1)),
+            prop::collection::vec(list(depth - 1), 0..2),
+        )
+            .prop_map(|(content, l, extra_lists)| ListItem {
                 content,
                 list: l.map(Box::new),
-                extra_lists: vec![],
+                extra_lists,
             })
             .boxed()
     };
@@ -650,6 +654,37 @@ fn every_property_of_the_schema_is_written_by_the_code() {
     let v: Value = serde_json::to_value(&extra).unwrap();
     keys(&v, &mut seen);
     keys(&serde_json::to_value(&cell).unwrap(), &mut seen);
+    let nested_item = ListItem {
+        content: vec![Inline::text("A")],
+        list: Some(Box::new(List {
+            ordered: false,
+            items: vec![ListItem {
+                content: vec![Inline::text("B")],
+                list: None,
+                extra_lists: vec![],
+            }],
+        })),
+        extra_lists: vec![List {
+            ordered: true,
+            items: vec![ListItem {
+                content: vec![Inline::text("C")],
+                list: None,
+                extra_lists: vec![],
+            }],
+        }],
+    };
+    let nested_content = Content {
+        blocks: vec![Block::List(List {
+            ordered: false,
+            items: vec![nested_item],
+        })],
+        table_styles: vec![],
+    };
+    let nested_val = serde_json::to_value(&nested_content).unwrap();
+    let mut errs = vec![];
+    support::jsonschema::validate(&root, &root, &nested_val, "", &mut errs);
+    assert!(errs.is_empty(), "extra_lists schema errors: {errs:?}");
+    keys(&nested_val, &mut seen);
     let mut missing = vec![];
     for (def, p) in support::jsonschema::properties(&root) {
         if !seen.contains(&p) {
