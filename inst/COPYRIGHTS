@@ -1,0 +1,1920 @@
+The R package tabellion is released under the GNU Affero General Public
+License, version 3 (AGPL-3.0). Its compiled code includes the Rust
+crates below, vendored in src/rust/vendor.tar.xz. Each is used under the
+licence named, which allows that inclusion; each crate's directory in
+the archive holds the licence text, as LICENSE when the crate did not
+ship one.
+
+adler2 2.0.1
+  Licence: 0BSD OR MIT OR Apache-2.0; used under MIT
+  Authors: Jonas Schievink <jonasschievink@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>
+  Source: https://github.com/oyvindln/adler2
+  Text: LICENSE-0BSD, LICENSE-APACHE, LICENSE-MIT
+
+aho-corasick 1.1.5
+  Licence: Unlicense OR MIT; used under MIT
+  Authors: Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/BurntSushi/aho-corasick
+  Text: COPYING, LICENSE-MIT, UNLICENSE
+
+ambient-authority 0.0.2
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/sunfishcode/ambient-authority
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+approx 0.5.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: Brendan Zabarauskas <bjzaba@yahoo.com.au>
+  Source: https://github.com/brendanzab/approx
+  Text: LICENSE
+
+ar_archive_writer 0.5.5
+  Licence: Apache-2.0 WITH LLVM-exception; used under Apache-2.0 WITH LLVM-exception
+  Authors: -
+  Source: https://github.com/rust-lang/ar_archive_writer
+  Text: LICENSE.txt
+
+arrayref 0.3.9
+  Licence: BSD-2-Clause; used under BSD-2-Clause
+  Authors: David Roundy <roundyd@physics.oregonstate.edu>
+  Source: https://github.com/droundy/arrayref
+  Text: LICENSE
+
+arrayvec 0.7.9
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: bluss
+  Source: https://github.com/bluss/arrayvec
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+autocfg 1.5.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Josh Stone <cuviper@gmail.com>
+  Source: https://github.com/cuviper/autocfg
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+az 1.3.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: -
+  Source: https://gitlab.com/tspiteri/az
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+base64 0.23.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Marshall Pierce <marshall@mpierce.org>
+  Source: https://github.com/marshallpierce/rust-base64
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+base64 0.22.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Marshall Pierce <marshall@mpierce.org>
+  Source: https://github.com/marshallpierce/rust-base64
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+biblatex 0.12.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Martin Haug <mhaug@live.de>
+  Source: https://github.com/typst/biblatex
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+bincode 1.3.3
+  Licence: MIT; used under MIT
+  Authors: Ty Overby <ty@pre-alpha.com>, Francesco Mazzoli <f@mazzo.li>, David Tolnay <dtolnay@gmail.com>, Zoey Riordan <zoey@dos.cafe>
+  Source: https://github.com/servo/bincode
+  Text: LICENSE.md
+
+bit-set 0.8.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Alexis Beingessner <a.beingessner@gmail.com>
+  Source: https://github.com/contain-rs/bit-set
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+bit-vec 0.8.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Alexis Beingessner <a.beingessner@gmail.com>
+  Source: https://github.com/contain-rs/bit-vec
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+bitflags 2.13.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers
+  Source: https://github.com/bitflags/bitflags
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+bumpalo 3.20.4
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Nick Fitzgerald <fitzgen@gmail.com>
+  Source: https://github.com/fitzgen/bumpalo
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+by_address 1.2.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Matt Brubeck <mbrubeck@limpet.net>
+  Source: https://github.com/mbrubeck/by_address
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+bytemuck 1.25.2
+  Licence: Zlib OR Apache-2.0 OR MIT; used under MIT
+  Authors: Lokathor <zefria@gmail.com>
+  Source: https://github.com/Lokathor/bytemuck
+  Text: LICENSE-APACHE, LICENSE-MIT, LICENSE-ZLIB
+
+bytemuck_derive 1.12.1
+  Licence: Zlib OR Apache-2.0 OR MIT; used under MIT
+  Authors: Lokathor <zefria@gmail.com>
+  Source: https://github.com/Lokathor/bytemuck
+  Text: LICENSE-APACHE, LICENSE-MIT, LICENSE-ZLIB
+
+byteorder-lite 0.1.0
+  Licence: Unlicense OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/image-rs/byteorder-lite
+  Text: LICENSE-MIT, UNLICENSE
+
+cap-primitives 4.0.3
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
+  Source: https://github.com/bytecodealliance/cap-std
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+cap-std 4.0.3
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
+  Source: https://github.com/bytecodealliance/cap-std
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+cc 1.12.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/rust-lang/cc-rs
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+cfg-if 1.0.5
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Alex Crichton <alex@alexcrichton.com>
+  Source: https://github.com/rust-lang/cfg-if
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+chinese-number 0.7.8
+  Licence: MIT; used under MIT
+  Authors: Magic Len <len@magiclen.org>
+  Source: https://github.com/magiclen/chinese-number
+  Text: LICENSE
+
+chinese-variant 1.1.6
+  Licence: MIT; used under MIT
+  Authors: Magic Len <len@magiclen.org>
+  Source: https://github.com/magiclen/chinese-variant
+  Text: LICENSE
+
+ciborium 0.2.2
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: Nathaniel McCallum <npmccallum@profian.com>
+  Source: https://github.com/enarx/ciborium
+  Text: LICENSE
+
+ciborium-io 0.2.2
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: Nathaniel McCallum <npmccallum@profian.com>
+  Source: https://github.com/enarx/ciborium
+  Text: LICENSE
+
+ciborium-ll 0.2.2
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: Nathaniel McCallum <npmccallum@profian.com>
+  Source: https://github.com/enarx/ciborium
+  Text: LICENSE
+
+citationberg 0.7.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Martin Haug <mhaug@live.de>
+  Source: https://github.com/typst/citationberg
+  Text: LICENSE-APACHE, LICENSE-MIT, NOTICE
+
+cobs 0.3.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Allen Welkie <>, James Munns <james@onevariable.com>
+  Source: https://github.com/jamesmunns/cobs.rs
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+codex 0.3.0
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/codex
+  Text: LICENSE
+
+color 0.3.3
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/color
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+color_quant 1.1.0
+  Licence: MIT; used under MIT
+  Authors: nwin <nwin@users.noreply.github.com>
+  Source: https://github.com/image-rs/color_quant.git
+  Text: LICENSE
+
+comemo 0.5.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Laurenz <laurmaedje@gmail.com>
+  Source: https://github.com/typst/comemo
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+comemo-macros 0.5.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Laurenz <laurmaedje@gmail.com>
+  Source: https://github.com/typst/comemo
+  Text: LICENSE (added)
+
+core_maths 0.1.1
+  Licence: MIT; used under MIT
+  Authors: Robert Bastian <me@robertbastian.dev
+  Source: https://github.com/robertbastian/core_maths
+  Text: LICENSE
+
+crc32fast 1.5.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Sam Rijs <srijs@airpost.net>, Alex Crichton <alex@alexcrichton.com>
+  Source: https://github.com/srijs/rust-crc32fast
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+crossbeam-deque 0.8.8
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/crossbeam-rs/crossbeam
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+crossbeam-epoch 0.9.21
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/crossbeam-rs/crossbeam
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+crossbeam-utils 0.8.23
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/crossbeam-rs/crossbeam
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+crunchy 0.2.4
+  Licence: MIT; used under MIT
+  Authors: Eira Fransham <jackefransham@gmail.com>
+  Source: https://github.com/eira-fransham/crunchy
+  Text: LICENSE
+
+csv 1.4.0
+  Licence: Unlicense/MIT; used under MIT
+  Authors: Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/BurntSushi/rust-csv
+  Text: COPYING, LICENSE-MIT, UNLICENSE
+
+csv-core 0.1.13
+  Licence: Unlicense/MIT; used under MIT
+  Authors: Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/BurntSushi/rust-csv
+  Text: COPYING, LICENSE-MIT, UNLICENSE
+
+data-url 0.3.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Simon Sapin <simon.sapin@exyr.org>
+  Source: https://github.com/servo/rust-url
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+deranged 0.5.9
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Jacob Pratt <jacob@jhpratt.dev>
+  Source: https://github.com/jhpratt/deranged
+  Text: LICENSE-Apache, LICENSE-MIT
+
+displaydoc 0.2.7
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Jane Lusby <jlusby@yaah.dev>
+  Source: https://github.com/yaahc/displaydoc
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+ecow 0.2.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Laurenz <laurmaedje@gmail.com>
+  Source: https://github.com/typst/ecow
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+either 1.19.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/rayon-rs/either
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+enum-ordinalize 4.4.2
+  Licence: MIT; used under MIT
+  Authors: -
+  Source: https://github.com/magiclen/enum-ordinalize
+  Text: LICENSE
+
+enum-ordinalize-derive 4.4.2
+  Licence: MIT; used under MIT
+  Authors: -
+  Source: https://github.com/magiclen/enum-ordinalize
+  Text: LICENSE
+
+equivalent 1.0.3
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/indexmap-rs/equivalent
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+errno 0.3.15
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Chris Wong <lambda.fairy@gmail.com>, Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/lambda-fairy/rust-errno
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+euclid 0.22.14
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Servo Project Developers
+  Source: https://github.com/servo/euclid
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+extendr-api 0.8.2
+  Licence: MIT; used under MIT
+  Authors: andy-thomason <andy@andythomason.com>, Thomas Down, Mossa Merhi Reimert <mossa@sund.ku.dk>, Josiah Parry <josiah.parry@gmail.com>, Claus O. Wilke <wilke@austin.utexas.edu>, Hiroaki Yutani, Ilia A. Kosenkov <ilia.kosenkov@outlook.com>, Michael Milton <michael.r.milton@gmail.com>
+  Source: https://github.com/extendr/extendr
+  Text: LICENSE (added)
+
+extendr-ffi 0.8.2
+  Licence: MIT; used under MIT
+  Authors: andy-thomason <andy@andythomason.com>, Thomas Down, Mossa Merhi Reimert <mossa@sund.ku.dk>, Josiah Parry <josiah.parry@gmail.com>, Claus O. Wilke <wilke@austin.utexas.edu>, Hiroaki Yutani, Ilia A. Kosenkov <ilia.kosenkov@outlook.com>, Michael Milton <michael.r.milton@gmail.com>
+  Source: https://github.com/extendr/extendr
+  Text: LICENSE (added)
+
+extendr-macros 0.8.2
+  Licence: MIT; used under MIT
+  Authors: andy-thomason <andy@andythomason.com>, Thomas Down, Mossa Merhi Reimert <mossa@sund.ku.dk>, Josiah Parry <josiah.parry@gmail.com>, Claus O. Wilke <wilke@austin.utexas.edu>, Hiroaki Yutani, Ilia A. Kosenkov <ilia.kosenkov@outlook.com>, Michael Milton <michael.r.milton@gmail.com>
+  Source: https://github.com/extendr/extendr
+  Text: LICENSE (added)
+
+fancy-regex 0.16.2
+  Licence: MIT; used under MIT
+  Authors: Raph Levien <raph@google.com>, Robin Stocker <robin@nibor.org>, Keith Hall <keith.hall@available.systems>
+  Source: https://github.com/fancy-regex/fancy-regex
+  Text: LICENSE
+
+fastrand 2.5.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Stjepan Glavina <stjepang@gmail.com>
+  Source: https://github.com/smol-rs/fastrand
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+fdeflate 0.3.7
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The image-rs Developers
+  Source: https://github.com/image-rs/fdeflate
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+fearless_simd 1.3.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Raph Levien <raph.levien@gmail.com>
+  Source: https://github.com/linebender/fearless_simd
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+fearless_simd 0.4.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Raph Levien <raph.levien@gmail.com>
+  Source: https://github.com/linebender/fearless_simd
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+find-msvc-tools 0.1.16
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/rust-lang/cc-rs
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+flate2 1.1.11
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Alex Crichton <alex@alexcrichton.com>, Josh Triplett <josh@joshtriplett.org>
+  Source: https://github.com/rust-lang/flate2-rs
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+float-cmp 0.9.0
+  Licence: MIT; used under MIT
+  Authors: Mike Dilger <mike@mikedilger.com>
+  Source: https://github.com/mikedilger/float-cmp
+  Text: LICENSE
+
+fnv 1.0.7
+  Licence: Apache-2.0 / MIT; used under MIT
+  Authors: Alex Crichton <alex@alexcrichton.com>
+  Source: https://github.com/servo/rust-fnv
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+foldhash 0.2.0
+  Licence: Zlib; used under Zlib
+  Authors: Orson Peters <orsonpeters@gmail.com>
+  Source: https://github.com/orlp/foldhash
+  Text: LICENSE
+
+font-types 0.11.3
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/googlefonts/fontations
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+fontdb 0.23.0
+  Licence: MIT; used under MIT
+  Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/fontdb
+  Text: LICENSE
+
+form_urlencoded 1.2.3
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The rust-url developers
+  Source: https://github.com/servo/rust-url
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+fs-set-times 0.20.3
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/bytecodealliance/fs-set-times
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+gif 0.14.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The image-rs Developers
+  Source: https://github.com/image-rs/image-gif
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+glidesort 0.1.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Orson Peters <orsonpeters@gmail.com>
+  Source: https://github.com/orlp/glidesort
+  Text: LICENSE (added)
+
+glifo 0.1.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/vello
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+guillotiere 0.7.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Nicolas Silva <nical@fastmail.com>
+  Source: https://github.com/nical/guillotiere
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+half 2.7.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Kathryn Long <squeeself@gmail.com>
+  Source: https://github.com/VoidStarKat/half-rs
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hashbrown 0.17.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/rust-lang/hashbrown
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayagriva 0.10.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Martin Haug <mhaug@live.de>
+  Source: https://github.com/typst/hayagriva
+  Text: LICENSE-APACHE, LICENSE-MIT, NOTICE
+
+hayro 0.7.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-ccitt 0.4.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-ccitt 0.3.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-cmap 0.1.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-interpret 0.7.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-jbig2 0.3.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-jpeg2000 0.3.5
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-postscript 0.2.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-svg 0.7.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hayro-syntax 0.7.2
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Laurenz Stampfl <laurenz.stampfl@gmail.com>
+  Source: https://github.com/LaurenzV/hayro
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+heck 0.5.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/withoutboats/heck
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+hypher 0.1.8
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Laurenz <laurmaedje@gmail.com>
+  Source: https://github.com/typst/hypher
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+icu_collator 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_collator_data 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_collections 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_locale 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_locale_core 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_locale_data 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_locale_fallback 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_locale_fallback_data 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_normalizer 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_normalizer_data 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_properties 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_properties_data 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_provider 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_provider_blob 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_segmenter 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+icu_segmenter_data 2.4.0
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+idna 1.1.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The rust-url developers
+  Source: https://github.com/servo/rust-url/
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+idna_adapter 1.2.2
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: The rust-url developers
+  Source: https://github.com/hsivonen/idna_adapter
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+image 0.25.10
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The image-rs Developers
+  Source: https://github.com/image-rs/image
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+image-webp 0.2.4
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/image-rs/image-webp
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+imagesize 0.14.0
+  Licence: MIT; used under MIT
+  Authors: Maid Dog <maiddogsrl@gmail.com>
+  Source: https://github.com/Roughsketch/imagesize
+  Text: LICENSE
+
+indexmap 2.14.2
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/indexmap-rs/indexmap
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+io-extras 0.19.0
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/sunfishcode/io-extras
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+io-lifetimes 3.0.1
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/sunfishcode/io-lifetimes
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+io-lifetimes 2.0.4
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/sunfishcode/io-lifetimes
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+ipnet 2.12.3
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Kris Price <kris@krisprice.nz>
+  Source: https://github.com/krisprice/ipnet
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+itoa 1.0.19
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/itoa
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+kamadak-exif 0.6.2
+  Licence: BSD-2-Clause; used under BSD-2-Clause
+  Authors: KAMADA Ken'ichi <kamada@nanohz.org>
+  Source: https://github.com/kamadak/exif-rs
+  Text: LICENSE
+
+kurbo 0.13.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/kurbo
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+libc 0.2.191
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/rust-lang/libc
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+libm 0.2.16
+  Licence: MIT; used under MIT
+  Authors: Alex Crichton <alex@alexcrichton.com>, Amanieu d'Antras <amanieu@gmail.com>, Jorge Aparicio <japaricious@gmail.com>, Trevor Gross <tg@trevorgross.com>
+  Source: https://github.com/rust-lang/compiler-builtins
+  Text: LICENSE.txt
+
+linebender_resource_handle 0.1.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/raw_resource_handle
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+linked-hash-map 0.5.6
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Stepan Koltsov <stepan.koltsov@gmail.com>, Andrew Paseltiner <apaseltiner@gmail.com>
+  Source: https://github.com/contain-rs/linked-hash-map
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+linux-raw-sys 0.12.1
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/sunfishcode/linux-raw-sys
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+lipsum 0.9.1
+  Licence: MIT; used under MIT
+  Authors: Martin Geisler <martin@geisler.net>
+  Source: https://github.com/mgeisler/lipsum/
+  Text: LICENSE
+
+litemap 0.8.3
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+lock_api 0.4.14
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Amanieu d'Antras <amanieu@gmail.com>
+  Source: https://github.com/Amanieu/parking_lot
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+log 0.4.35
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers
+  Source: https://github.com/rust-lang/log
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+maybe-owned 0.3.4
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Philipp korber <philippkorber@gmail.com>, darkstalker <slayerbeast@gmail.com>, daboross <daboross@daboross.net>, Zac Burns (That3Percent) <that3percent@gmail.com>
+  Source: https://github.com/rustonaut/maybe-owned
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+memchr 2.8.3
+  Licence: Unlicense OR MIT; used under MIT
+  Authors: Andrew Gallant <jamslam@gmail.com>, bluss
+  Source: https://github.com/BurntSushi/memchr
+  Text: COPYING, LICENSE-MIT, UNLICENSE
+
+miniz_oxide 0.9.1
+  Licence: MIT OR Zlib OR Apache-2.0; used under MIT
+  Authors: Frommi <daniil.liferenko@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>, Rich Geldreich richgel99@gmail.com
+  Source: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
+  Text: LICENSE, LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md
+
+miniz_oxide 0.8.9
+  Licence: MIT OR Zlib OR Apache-2.0; used under MIT
+  Authors: Frommi <daniil.liferenko@gmail.com>, oyvindln <oyvindln@users.noreply.github.com>, Rich Geldreich richgel99@gmail.com
+  Source: https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
+  Text: LICENSE, LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md
+
+moxcms 0.8.1
+  Licence: BSD-3-Clause OR Apache-2.0; used under Apache-2.0
+  Authors: Radzivon Bartoshyk
+  Source: https://github.com/awxkee/moxcms.git
+  Text: LICENSE-APACHE.md, LICENSE.md
+
+mutate_once 0.1.2
+  Licence: BSD-2-Clause; used under BSD-2-Clause
+  Authors: KAMADA Ken'ichi <kamada@nanohz.org>
+  Source: https://github.com/kamadak/mutate_once-rs
+  Text: LICENSE
+
+num-bigint 0.4.8
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers
+  Source: https://github.com/rust-num/num-bigint
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+num-conv 0.2.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Jacob Pratt <jacob@jhpratt.dev>
+  Source: https://github.com/jhpratt/num-conv
+  Text: LICENSE-Apache, LICENSE-MIT
+
+num-integer 0.1.47
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers
+  Source: https://github.com/rust-num/num-integer
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+num-traits 0.2.19
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers
+  Source: https://github.com/rust-num/num-traits
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+object 0.39.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/gimli-rs/object
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+once_cell 1.21.4
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Aleksey Kladov <aleksey.kladov@gmail.com>
+  Source: https://github.com/matklad/once_cell
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+palette 0.7.7
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Erik Hedvall <hello@erikhedvall.nu>
+  Source: https://github.com/Ogeon/palette
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+palette_derive 0.7.7
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Erik Hedvall <hello@erikhedvall.nu>
+  Source: https://github.com/Ogeon/palette
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+palette_math 0.7.7
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Erik Hedvall <hello@erikhedvall.nu>
+  Source: https://github.com/Ogeon/palette
+  Text: LICENSE-APACHE, LICENSE_MIT
+
+parking_lot 0.12.5
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Amanieu d'Antras <amanieu@gmail.com>
+  Source: https://github.com/Amanieu/parking_lot
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+parking_lot_core 0.9.12
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Amanieu d'Antras <amanieu@gmail.com>
+  Source: https://github.com/Amanieu/parking_lot
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+paste 1.0.15
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/paste
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+peniko 0.6.1
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/peniko
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+percent-encoding 2.3.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The rust-url developers
+  Source: https://github.com/servo/rust-url/
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+phf 0.13.1
+  Licence: MIT; used under MIT
+  Authors: Steven Fackler <sfackler@gmail.com>
+  Source: https://github.com/rust-phf/rust-phf
+  Text: LICENSE
+
+phf_generator 0.13.1
+  Licence: MIT; used under MIT
+  Authors: Steven Fackler <sfackler@gmail.com>
+  Source: https://github.com/rust-phf/rust-phf
+  Text: LICENSE
+
+phf_macros 0.13.1
+  Licence: MIT; used under MIT
+  Authors: Steven Fackler <sfackler@gmail.com>
+  Source: https://github.com/rust-phf/rust-phf
+  Text: LICENSE
+
+phf_shared 0.13.1
+  Licence: MIT; used under MIT
+  Authors: Steven Fackler <sfackler@gmail.com>
+  Source: https://github.com/rust-phf/rust-phf
+  Text: LICENSE
+
+pic-scale 0.7.14
+  Licence: BSD-3-Clause OR Apache-2.0; used under Apache-2.0
+  Authors: Radzivon Bartoshyk
+  Source: https://github.com/awxkee/pic-scale
+  Text: LICENSE-APACHE.md, LICENSE.md
+
+pico-args 0.5.0
+  Licence: MIT; used under MIT
+  Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/pico-args
+  Text: LICENSE
+
+plist 1.10.5
+  Licence: MIT; used under MIT
+  Authors: Ed Barnard <eabarnard@gmail.com>
+  Source: https://github.com/ebarnard/rust-plist/
+  Text: LICENCE
+
+png 0.18.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The image-rs Developers
+  Source: https://github.com/image-rs/image-png
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+polycool 0.4.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/kurbo
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+portable-atomic 1.15.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/taiki-e/portable-atomic
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+postcard 1.2.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: James Munns <james@onevariable.com>
+  Source: https://github.com/jamesmunns/postcard
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+potential_utf 0.1.6
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+powerfmt 0.2.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Jacob Pratt <jacob@jhpratt.dev>
+  Source: https://github.com/jhpratt/powerfmt
+  Text: LICENSE-Apache, LICENSE-MIT
+
+ppv-lite86 0.2.21
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The CryptoCorrosion Contributors
+  Source: https://github.com/cryptocorrosion/cryptocorrosion
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+proc-macro-hack 0.5.20+deprecated
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/proc-macro-hack
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+proc-macro2 1.0.107
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com>
+  Source: https://github.com/dtolnay/proc-macro2
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+psm 0.1.32
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Simonas Kazlauskas <psm@kazlauskas.me>
+  Source: https://github.com/rust-lang/stacker/
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+pxfm 0.1.30
+  Licence: BSD-3-Clause OR Apache-2.0; used under Apache-2.0
+  Authors: Radzivon Bartoshyk
+  Source: https://github.com/awxkee/pxfm
+  Text: LICENSE-APACHE.md, LICENSE.md
+
+quick-error 2.0.1
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Paul Colomiets <paul@colomiets.name>, Colin Kiegel <kiegel@gmx.de>
+  Source: http://github.com/tailhook/quick-error
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+quick-xml 0.42.0
+  Licence: MIT; used under MIT
+  Authors: -
+  Source: https://github.com/tafia/quick-xml
+  Text: LICENSE-MIT.md
+
+quick-xml 0.38.4
+  Licence: MIT; used under MIT
+  Authors: -
+  Source: https://github.com/tafia/quick-xml
+  Text: LICENSE-MIT.md
+
+quote 1.0.47
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/quote
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+rand 0.8.8
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rand Project Developers, The Rust Project Developers
+  Source: https://github.com/rust-random/rand
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+rand_chacha 0.3.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rand Project Developers, The Rust Project Developers, The CryptoCorrosion Contributors
+  Source: https://github.com/rust-random/rand
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+rand_core 0.6.4
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rand Project Developers, The Rust Project Developers
+  Source: https://github.com/rust-random/rand
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+rayon 1.12.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/rayon-rs/rayon
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+rayon-core 1.13.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/rayon-rs/rayon
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+read-fonts 0.39.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/googlefonts/fontations
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+redox_syscall 0.5.18
+  Licence: MIT; used under MIT
+  Authors: Jeremy Soller <jackpot51@gmail.com>
+  Source: https://gitlab.redox-os.org/redox-os/syscall
+  Text: LICENSE
+
+regex 1.13.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/rust-lang/regex
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+regex-automata 0.4.19
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/rust-lang/regex
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+regex-syntax 0.8.12
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/rust-lang/regex
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+roman-numerals-rs 3.1.0
+  Licence: 0BSD OR CC0-1.0; used under 0BSD
+  Authors: Adam Turner
+  Source: https://github.com/AA-Turner/roman-numerals/
+  Text: LICENSE (added)
+
+roxmltree 0.21.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/roxmltree
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+rust_decimal 1.43.0
+  Licence: MIT; used under MIT
+  Authors: Paul Mason <paul@form1.co.nz>
+  Source: https://github.com/paupino/rust-decimal
+  Text: LICENSE
+
+rustc-hash 2.1.3
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: The Rust Project Developers
+  Source: https://github.com/rust-lang/rustc-hash
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+rustix 1.1.6
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
+  Source: https://github.com/bytecodealliance/rustix
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+rustix-linux-procfs 0.1.1
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/sunfishcode/rustix-linux-procfs
+  Text: LICENSE-APACHE, LICENSE-Apache-2.0_WITH_LLVM-exception, LICENSE-MIT
+
+rustybuzz 0.20.1
+  Licence: MIT; used under MIT
+  Authors: Caleb Maclennan <caleb@alerque.com>, Laurenz Stampfl <laurenz.stampfl@gmail.com>, Yevhenii Reizner <razrfalcon@gmail.com>, خالد حسني (Khaled Hosny) <khaled@aliftype.com>
+  Source: https://github.com/harfbuzz/rustybuzz
+  Text: LICENSE
+
+ryu 1.0.23
+  Licence: Apache-2.0 OR BSL-1.0; used under Apache-2.0
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/ryu
+  Text: LICENSE-APACHE, LICENSE-BOOST
+
+same-file 1.0.6
+  Licence: Unlicense/MIT; used under MIT
+  Authors: Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/BurntSushi/same-file
+  Text: COPYING, LICENSE-MIT, UNLICENSE
+
+scopeguard 1.2.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: bluss
+  Source: https://github.com/bluss/scopeguard
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+semver 1.0.28
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/semver
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+serde 1.0.229
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/serde-rs/serde
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+serde_core 1.0.229
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/serde-rs/serde
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+serde_derive 1.0.229
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Erick Tryzelaar <erick.tryzelaar@gmail.com>, David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/serde-rs/serde
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+serde_json 1.0.154
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/serde-rs/json
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+serde_path_to_error 0.1.20
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/path-to-error
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+serde_spanned 0.6.9
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/toml-rs/toml
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+serde_yaml 0.9.34+deprecated
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/serde-yaml
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+shlex 2.0.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: comex <comexk@gmail.com>, Fenhl <fenhl@fenhl.net>, Adrian Taylor <adetaylor@chromium.org>, Alex Touchet <alextouchet@outlook.com>, Daniel Parks <dp+git@oxidized.org>, Garrett Berg <googberg@gmail.com>
+  Source: https://github.com/comex/rust-shlex
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+simd-adler32 0.3.10
+  Licence: MIT; used under MIT
+  Authors: Marvin Countryman <me@maar.vin>
+  Source: https://github.com/mcountryman/simd-adler32
+  Text: LICENSE.md
+
+simplecss 0.2.2
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/simplecss
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+siphasher 1.0.4
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Frank Denis <github@pureftpd.org>
+  Source: https://github.com/jedisct1/rust-siphash
+  Text: COPYING, LICENSE-APACHE, LICENSE-MIT
+
+skrifa 0.42.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/googlefonts/fontations
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+slab 0.4.12
+  Licence: MIT; used under MIT
+  Authors: Carl Lerche <me@carllerche.com>
+  Source: https://github.com/tokio-rs/slab
+  Text: LICENSE
+
+slotmap 1.1.1
+  Licence: Zlib; used under Zlib
+  Authors: Orson Peters <orsonpeters@gmail.com>
+  Source: https://github.com/orlp/slotmap
+  Text: LICENSE
+
+smallvec 1.16.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Servo Project Developers
+  Source: https://github.com/smallvec/smallvec
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+spin 0.9.9
+  Licence: MIT; used under MIT
+  Authors: Mathijs van de Nes <git@mathijs.vd-nes.nl>, John Ericson <git@JohnEricson.me>, Joshua Barretto <joshua.s.barretto@gmail.com>
+  Source: https://github.com/mvdnes/spin-rs.git
+  Text: LICENSE
+
+stable_deref_trait 1.2.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Robert Grosse <n210241048576@gmail.com>
+  Source: https://github.com/storyyeller/stable_deref_trait
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+stacker 0.1.25
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Alex Crichton <alex@alexcrichton.com>, Simonas Kazlauskas <stacker@kazlauskas.me>
+  Source: https://github.com/rust-lang/stacker
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+strict-num 0.1.1
+  Licence: MIT; used under MIT
+  Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/strict-num
+  Text: LICENSE
+
+strum 0.27.2
+  Licence: MIT; used under MIT
+  Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
+  Source: https://github.com/Peternator7/strum
+  Text: LICENSE
+
+strum_macros 0.27.2
+  Licence: MIT; used under MIT
+  Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
+  Source: https://github.com/Peternator7/strum
+  Text: LICENSE
+
+svgtypes 0.16.2
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/svgtypes
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+syn 3.0.10
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/syn
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+syn 2.0.119
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/syn
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+synstructure 0.14.0
+  Licence: MIT; used under MIT
+  Authors: Nika Layzell <nika@thelayzells.com>
+  Source: https://github.com/mystor/synstructure
+  Text: LICENSE
+
+syntect 5.3.0
+  Licence: MIT; used under MIT
+  Authors: Tristan Hume <tristan@thume.ca>
+  Source: https://github.com/trishume/syntect
+  Text: LICENSE.txt
+
+thin-vec 0.2.21
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Aria Beingessner <a.beingessner@gmail.com>
+  Source: https://github.com/mozilla/thin-vec
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+thiserror 2.0.21
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/thiserror
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+thiserror-impl 2.0.21
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/thiserror
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+time 0.3.55
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Jacob Pratt <open-source@jhpratt.dev>, Time contributors
+  Source: https://github.com/time-rs/time
+  Text: LICENSE-Apache, LICENSE-MIT
+
+time-core 0.1.9
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Jacob Pratt <open-source@jhpratt.dev>, Time contributors
+  Source: https://github.com/time-rs/time
+  Text: LICENSE-Apache, LICENSE-MIT
+
+time-macros 0.2.32
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Jacob Pratt <open-source@jhpratt.dev>, Time contributors
+  Source: https://github.com/time-rs/time
+  Text: LICENSE-Apache, LICENSE-MIT
+
+tiny-skia-path 0.12.0
+  Licence: BSD-3-Clause; used under BSD-3-Clause
+  Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/linebender/tiny-skia/tree/master/path
+  Text: LICENSE
+
+tinystr 0.8.5
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+tinyvec 1.13.3
+  Licence: Zlib OR Apache-2.0 OR MIT; used under MIT
+  Authors: Lokathor <zefria@gmail.com>
+  Source: https://github.com/Lokathor/tinyvec
+  Text: LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md
+
+toml 0.8.23
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/toml-rs/toml
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+toml_datetime 0.6.11
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/toml-rs/toml
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+toml_edit 0.22.27
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/toml-rs/toml
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+toml_write 0.1.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/toml-rs/toml
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+ttf-parser 0.25.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Caleb Maclennan <caleb@alerque.com>, Laurenz Stampfl <laurenz.stampfl@gmail.com>, Yevhenii Reizner <razrfalcon@gmail.com>, خالد حسني (Khaled Hosny) <khaled@aliftype.com>
+  Source: https://github.com/harfbuzz/ttf-parser
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+two-face 0.4.5
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/CosmicHorrorDev/two-face
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+typed-arena 2.0.2
+  Licence: MIT; used under MIT
+  Authors: The typed-arena developers
+  Source: https://github.com/SimonSapin/rust-typed-arena
+  Text: LICENSE
+
+typst-assets 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst-assets
+  Text: LICENSE, NOTICE
+
+typst-eval 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-html 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-layout 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-library 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-macros 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-realize 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-svg 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-syntax 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-timing 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+typst-utils 0.15.1
+  Licence: Apache-2.0; used under Apache-2.0
+  Authors: The Typst Project Developers
+  Source: https://github.com/typst/typst
+  Text: LICENSE (added)
+
+unic-langid 0.9.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Zibi Braniecki <gandalf@mozilla.com>
+  Source: https://github.com/zbraniecki/unic-locale
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unic-langid-impl 0.9.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Zibi Braniecki <gandalf@mozilla.com>
+  Source: https://github.com/zbraniecki/unic-locale
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unic-langid-macros 0.9.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Zibi Braniecki <gandalf@mozilla.com>
+  Source: https://github.com/zbraniecki/unic-locale
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unic-langid-macros-impl 0.9.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Zibi Braniecki <gandalf@mozilla.com>
+  Source: https://github.com/zbraniecki/unic-locale
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unicode-bidi 0.3.18
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The Servo Project Developers
+  Source: https://github.com/servo/unicode-bidi
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unicode-bidi-mirroring 0.4.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/unicode-bidi-mirroring
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unicode-ccc 0.4.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/unicode-ccc
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unicode-ident 1.0.27
+  Licence: (MIT OR Apache-2.0) AND Unicode-3.0; used under MIT AND Unicode-3.0
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/unicode-ident
+  Text: LICENSE-APACHE, LICENSE-MIT, LICENSE-UNICODE
+
+unicode-math-class 0.1.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Laurenz <laurmaedje@gmail.com>
+  Source: https://github.com/typst/unicode-math-class
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unicode-normalization 0.1.26
+  Licence: (MIT OR Apache-2.0) AND Unicode-3.0; used under MIT AND Unicode-3.0
+  Authors: kwantam <kwantam@gmail.com>, Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-rs/unicode-normalization
+  Text: LICENSE-APACHE, LICENSE-MIT, LICENSE-UNICODE
+
+unicode-properties 0.1.5
+  Licence: (MIT OR Apache-2.0) AND Unicode-3.0; used under MIT AND Unicode-3.0
+  Authors: Charles Lew <crlf0710@gmail.com>, Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-rs/unicode-properties
+  Text: LICENSE-APACHE, LICENSE-MIT, LICENSE-UNICODE
+
+unicode-script 0.5.9
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-rs/unicode-script
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unicode-segmentation 1.13.3
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: kwantam <kwantam@gmail.com>, Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-rs/unicode-segmentation
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unicode-vo 0.1.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Evgeniy Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/unicode-vo
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+unsafe-libyaml 0.2.11
+  Licence: MIT; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/unsafe-libyaml
+  Text: LICENSE-MIT
+
+unscanny 0.1.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Laurenz <laurmaedje@gmail.com>
+  Source: https://github.com/typst/unscanny
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+url 2.5.9
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The rust-url developers
+  Source: https://github.com/servo/rust-url
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+usvg 0.47.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/resvg
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+utf16_iter 1.1.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Henri Sivonen <hsivonen@hsivonen.fi>
+  Source: https://github.com/hsivonen/utf16_iter
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+utf8_iter 1.1.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Henri Sivonen <hsivonen@hsivonen.fi>
+  Source: https://github.com/hsivonen/utf8_iter
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+utf_types 1.0.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: Henri Sivonen <hsivonen@hsivonen.fi>
+  Source: https://github.com/hsivonen/utf_types
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+vello_common 0.0.9
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/vello
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+vello_common 0.0.8
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/vello
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+vello_cpu 0.0.8
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/linebender/vello
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+version_check 0.9.5
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Sergio Benitez <sb@sergio.bz>
+  Source: https://github.com/SergioBenitez/version_check
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+walkdir 2.5.1
+  Licence: Unlicense/MIT; used under MIT
+  Authors: Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/BurntSushi/walkdir
+  Text: COPYING, LICENSE-MIT, UNLICENSE
+
+wasmi 1.1.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Robin Freyler <robin.freyler@gmail.com>
+  Source: https://github.com/wasmi-labs/wasmi
+  Text: LICENSE (added)
+
+wasmi_collections 1.1.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Robin Freyler <robin.freyler@gmail.com>
+  Source: https://github.com/wasmi-labs/wasmi
+  Text: LICENSE (added)
+
+wasmi_core 1.1.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Robin Freyler <robin.freyler@gmail.com>
+  Source: https://github.com/wasmi-labs/wasmi
+  Text: LICENSE (added)
+
+wasmi_ir 1.1.0
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Robin Freyler <robin.freyler@gmail.com>
+  Source: https://github.com/wasmi-labs/wasmi
+  Text: LICENSE (added)
+
+wasmparser 0.239.0
+  Licence: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT; used under MIT
+  Authors: Yury Delendik <ydelendik@mozilla.com>
+  Source: https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser
+  Text: LICENSE (added)
+
+weezl 0.1.12
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: The image-rs Developers
+  Source: https://github.com/image-rs/weezl
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+winapi-util 0.1.11
+  Licence: Unlicense OR MIT; used under MIT
+  Authors: Andrew Gallant <jamslam@gmail.com>
+  Source: https://github.com/BurntSushi/winapi-util
+  Text: COPYING, LICENSE-MIT, UNLICENSE
+
+windows-link 0.2.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows-sys 0.61.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows-sys 0.59.0
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows-sys 0.60.2
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows-targets 0.53.5
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows-targets 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_aarch64_gnullvm 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_aarch64_gnullvm 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_aarch64_msvc 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_aarch64_msvc 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_i686_gnu 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_i686_gnu 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_i686_gnullvm 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_i686_gnullvm 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_i686_msvc 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_i686_msvc 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_x86_64_gnu 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_x86_64_gnu 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_x86_64_gnullvm 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_x86_64_gnullvm 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_x86_64_msvc 0.53.1
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: -
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+windows_x86_64_msvc 0.52.6
+  Licence: MIT OR Apache-2.0; used under MIT
+  Authors: Microsoft
+  Source: https://github.com/microsoft/windows-rs
+  Text: license-apache-2.0, license-mit
+
+winnow 0.7.15
+  Licence: MIT; used under MIT
+  Authors: -
+  Source: https://github.com/winnow-rs/winnow
+  Text: LICENSE-MIT
+
+winx 0.36.4
+  Licence: Apache-2.0 WITH LLVM-exception; used under Apache-2.0 WITH LLVM-exception
+  Authors: Jakub Konka <kubkon@jakubkonka.com>, Dan Gohman <dev@sunfishcode.online>
+  Source: https://github.com/sunfishcode/winx
+  Text: LICENSE
+
+write16 1.0.0
+  Licence: Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/hsivonen/write16
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+writeable 0.6.4
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+xmlwriter 0.1.0
+  Licence: MIT; used under MIT
+  Authors: Evgeniy Reizner <razrfalcon@gmail.com>
+  Source: https://github.com/RazrFalcon/xmlwriter
+  Text: LICENSE
+
+yaml-rust 0.4.5
+  Licence: MIT/Apache-2.0; used under MIT
+  Authors: Yuheng Chen <yuhengchen@sensetime.com>
+  Source: https://github.com/chyh1990/yaml-rust
+  Text: LICENSE-APACHE, LICENSE-MIT
+
+yoke 0.8.4
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+yoke-derive 0.8.4
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+zerocopy 0.8.66
+  Licence: BSD-2-Clause OR Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/google/zerocopy
+  Text: LICENSE-APACHE, LICENSE-BSD, LICENSE-MIT
+
+zerocopy-derive 0.8.66
+  Licence: BSD-2-Clause OR Apache-2.0 OR MIT; used under MIT
+  Authors: -
+  Source: https://github.com/google/zerocopy
+  Text: LICENSE-APACHE, LICENSE-BSD, LICENSE-MIT
+
+zerofrom 0.1.8
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+zerofrom-derive 0.1.8
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+zerotrie 0.2.5
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+zerovec 0.11.9
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: The ICU4X Project Developers
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+zerovec-derive 0.11.7
+  Licence: Unicode-3.0; used under Unicode-3.0
+  Authors: Manish Goregaokar <manishsmail@gmail.com>
+  Source: https://github.com/unicode-org/icu4x
+  Text: LICENSE
+
+zlib-rs 0.6.8
+  Licence: Zlib; used under Zlib
+  Authors: -
+  Source: https://github.com/trifectatechfoundation/zlib-rs
+  Text: LICENSE
+
+zmij 1.0.23
+  Licence: MIT; used under MIT
+  Authors: David Tolnay <dtolnay@gmail.com>
+  Source: https://github.com/dtolnay/zmij
+  Text: LICENSE-MIT
+
+zune-core 0.5.4
+  Licence: MIT OR Apache-2.0 OR Zlib; used under MIT
+  Authors: -
+  Source: https://github.com/etemesi254/zune-image
+  Text: LICENSE-APACHE, LICENSE-MIT, LICENSE-ZLIB
+
+zune-jpeg 0.5.15
+  Licence: MIT OR Apache-2.0 OR Zlib; used under MIT
+  Authors: caleb <etemesicaleb@gmail.com>
+  Source: https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
+  Text: LICENSE-APACHE, LICENSE-MIT, LICENSE-ZLIB

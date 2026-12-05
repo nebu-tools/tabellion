@@ -1,0 +1,146 @@
+---
+title: "A survey report from a Word template"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{A survey report from a Word template}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+This vignette builds a breeding bird survey report. It starts from a Word
+template, adds tables from data frames and text from Typst, records a
+change for review as a tracked change, and reads the result back into R.
+Word is not needed for any of it.
+
+```{r}
+library(tabellion)
+```
+
+## The template
+
+The template is an ordinary Word document. Its headings use Word's own
+heading styles, and two placeholders mark where content goes:
+`{{author}}` and `{{date}}` in a line of text, and `{{results}}` in a
+paragraph of its own.
+
+```{r}
+doc <- open_docx(system.file("examples", "report-template.docx", package = "tabellion"))
+docx_blocks(doc)[, c("id", "style_name", "text")]
+```
+
+`fill_fields()` replaces placeholders in a line of text.
+
+```{r}
+fill_fields(doc, author = "A. Lark", date = "30 June 2026")
+```
+
+## Tables from data frames
+
+```{r}
+counts <- data.frame(
+  Site = c("North", "East", "South", "West"),
+  Visits = c(12L, 9L, 14L, 7L),
+  Pairs = c(41.5, 33.0, 52.5, 28.0),
+  Change = c(0.231, -0.021, 0.118, 0.040)
+)
+```
+
+A table takes a Word table style. Here the style is defined in R; numbers
+align on the decimal mark, as the definition asks. The caption is a Word
+caption with a `SEQ` field, and the label makes it a target for
+cross-references. `at = "results"` puts the table in place of the
+paragraph that holds `{{results}}`.
+
+```{r}
+green <- table_style("Field Green",
+  header = list(fill = "385723", color = "FFFFFF", bold = TRUE),
+  band_fill = "E2EFDA", top = rule(1, "385723"), bottom = rule(1, "385723"),
+  inside_h = rule(0.25, "A9D08E"), numbers = "decimal")
+add_table(doc, counts, style = green, digits = c(Pairs = 1, Change = 3),
+          caption = "Breeding pairs by site", label = "tab-pairs", at = "results")
+```
+
+The same style can come from Typst, where Typst documents use it too, so
+the table looks the same in a PDF made with Typst and in Word.
+
+```{r}
+compact <- typst_table_style(
+  system.file("examples", "styles.typ", package = "tabellion"), "compact")
+add_table(doc, counts[, c("Site", "Pairs")], style = compact,
+          caption = "Pairs, compact", label = "tab-compact",
+          at = after(label = "tab-pairs"))
+```
+
+## Text from Typst
+
+Typst text is often built from the data. The Typst below has a heading,
+a footnote, an equation and cross-references, which become Word headings,
+footnotes, Office Math and `REF` fields.
+
+```{r}
+best <- counts$Site[which.max(counts$Pairs)]
+add_typst(doc, c(
+  "= Discussion <sec-discussion>",
+  sprintf("The most breeding pairs were counted at *%s* (%s pairs).#footnote[Counted from song between 05:00 and 08:00.]",
+          typst_escape(best), format(max(counts$Pairs))),
+  "@tab-pairs and @tab-compact give the counts; the mean over $n$ sites is",
+  "",
+  "$ overline(x) = 1/n sum_(i=1)^n x_i $ <eq-mean>",
+  "",
+  "and @eq-mean is used throughout."
+), at = before(heading = "Methods"))
+```
+
+## A change for review
+
+A change by a named author is a tracked change, which Word shows for
+review. Here a second observer adds a remark and corrects a word.
+
+```{r}
+add_paragraph(doc, "The west site was visited less often; its count is low for that reason.",
+              at = after(label = "tab-compact"), author = "P. Tanager", date = "2026-07-01 08:30")
+replace_text(doc, "counting method", "counting protocol", author = "P. Tanager",
+             date = "2026-07-01 08:30")
+docx_revisions(doc)[, c("kind", "author", "date", "text")]
+```
+
+The author of the report can accept or reject these changes from R, or
+leave them for review in Word.
+
+## Saving and reading back
+
+```{r}
+out <- tempfile(fileext = ".docx")
+save_docx(doc, out)
+back <- open_docx(out)
+```
+
+The text as a reader sees it, with the changes accepted:
+
+```{r}
+docx_text(back)
+```
+
+The tables come back as data frames with typed columns:
+
+```{r}
+str(docx_tables(back)[[1]])
+```
+
+Captions and cross-references are fields; their results are what Word
+shows after it updates them.
+
+```{r}
+docx_fields(back)[, c("code", "result")]
+```
+
+Rejecting the changes gives back the text as it was before review:
+
+```{r}
+reject_revisions(back, author = "P. Tanager")
+any(grepl("west site was visited", docx_text(back)))
+```

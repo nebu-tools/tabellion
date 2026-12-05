@@ -1,0 +1,36 @@
+test_that("a document opens, reads and saves unchanged byte for byte", {
+  doc <- open_docx(template())
+  expect_s3_class(doc, "tabellion_doc")
+  blocks <- docx_blocks(doc)
+  expect_named(blocks, c("id", "kind", "style", "style_name", "level", "list", "text"))
+  expect_equal(blocks$text[blocks$kind == "paragraph"][1], "Breeding bird survey")
+  out <- tempfile(fileext = ".docx")
+  save_docx(doc, out)
+  expect_identical(readBin(out, "raw", file.size(out)), readBin(template(), "raw", file.size(template())))
+  expect_output(print(doc), "report-template.docx")
+})
+
+test_that("places name blocks in one way each", {
+  expect_s3_class(end(), "tabellion_place")
+  expect_equal(before(heading = "Methods")$locator, "heading:Methods")
+  expect_equal(after(block = "p:1A2B3C4D")$locator, "p:1A2B3C4D")
+  expect_equal(replacing(label = "tab-sites")$position, "replace")
+  expect_error(before(heading = "A", bookmark = "b"), class = "tabellion_error_invalid")
+  expect_error(after(), class = "tabellion_error_invalid")
+})
+
+test_that("a closed or restored handle gives an R error, not a crash", {
+  doc <- open_docx(template())
+  rds <- tempfile(fileext = ".rds")
+  saveRDS(doc, rds)
+  restored <- readRDS(rds)
+  expect_error(docx_blocks(restored), "restored from a saved workspace",
+               class = "tabellion_error_closed")
+  expect_error(add_paragraph(restored, "More."), class = "tabellion_error_closed")
+  expect_output(print(restored), "closed")
+  close_docx(doc)
+  expect_error(docx_text(doc), "closed with close_docx", class = "tabellion_error_closed")
+  expect_error(save_docx(doc, tempfile(fileext = ".docx")), class = "tabellion_error_closed")
+  expect_output(print(doc), "closed")
+  expect_silent(close_docx(doc))
+})
