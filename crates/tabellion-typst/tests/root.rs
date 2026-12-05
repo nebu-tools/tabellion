@@ -253,6 +253,37 @@ fn the_mapping_stops_at_the_content_limits() {
     limits.content.max_bytes = 1000;
     let err = convert(&Input::text("#(\"x\" * 2000)").with_limits(limits)).unwrap_err();
     assert!(err.to_string().contains("max_bytes"), "{err}");
+    // Math text bytes.
+    let mut limits = Limits::default();
+    limits.content.max_bytes = 1;
+    let err = convert(&Input::text("$ 123456789 $").with_limits(limits)).unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_bytes"), "{err}");
+    // Raw code text bytes.
+    let mut limits = Limits::default();
+    limits.content.max_bytes = 4;
+    let err = convert(&Input::text("`123456789`").with_limits(limits)).unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_bytes"), "{err}");
+    // Nesting depth: zero rejects even a plain paragraph.
+    let mut limits = Limits::default();
+    limits.content.max_depth = 0;
+    let err = convert(&Input::text("Hello").with_limits(limits)).unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_depth"), "{err}");
+    // Nesting depth: deep list nesting stops at the limit.
+    let mut limits = Limits::default();
+    limits.content.max_depth = 3;
+    let err =
+        convert(&Input::text("- a\n  - b\n    - c\n      - d").with_limits(limits)).unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_depth"), "{err}");
+    // Nesting depth: nested math stops at the limit.
+    let mut limits = Limits::default();
+    limits.content.max_depth = 3;
+    let err = convert(&Input::text("$ 1 / (1 / (1 / x)) $").with_limits(limits)).unwrap_err();
+    assert!(matches!(err, Error::Limit { .. }), "{err}");
+    assert!(err.to_string().contains("max_depth"), "{err}");
 }
 
 #[test]

@@ -36,13 +36,12 @@ pub(crate) fn equation<'a>(
     Ok(Math::omml(&format!("<m:oMath>{inner}</m:oMath>")))
 }
 
-/// Math content as Office Math, without the outer element.
-fn body<'a>(
+/// Realises math content and counts its elements against `ContentLimits::max_items`.
+fn realize_math<'a>(
     m: &mut Mapper<'_, 'a, '_>,
     content: &'a Content,
     s: StyleChain<'a>,
-    display: bool,
-) -> Result<String, Error> {
+) -> Result<Vec<typst_library::routines::Pair<'a>>, Error> {
     let cx = &mut *m.cx;
     let pairs = typst_realize::realize(
         RealizationKind::Math,
@@ -53,17 +52,31 @@ fn body<'a>(
         s,
     )
     .map_err(|e| crate::diagnostic_error(cx.world, &e))?;
-    let mut out = String::new();
-    let mut i = 0;
-    while i < pairs.len() {
-        let (c, s) = pairs[i];
-        i += 1;
-        if c.is::<TagElem>() || c.is::<SpaceElem>() || c.is::<HElem>() {
-            continue;
+    m.count(content.span(), pairs.len())?;
+    Ok(pairs)
+}
+
+/// Math content as Office Math, without the outer element.
+fn body<'a>(
+    m: &mut Mapper<'_, 'a, '_>,
+    content: &'a Content,
+    s: StyleChain<'a>,
+    display: bool,
+) -> Result<String, Error> {
+    m.descend(content.span(), |m| {
+        let pairs = realize_math(m, content, s)?;
+        let mut out = String::new();
+        let mut i = 0;
+        while i < pairs.len() {
+            let (c, s) = pairs[i];
+            i += 1;
+            if c.is::<TagElem>() || c.is::<SpaceElem>() || c.is::<HElem>() {
+                continue;
+            }
+            out.push_str(&element(m, c, s, display)?);
         }
-        out.push_str(&element(m, c, s, display)?);
-    }
-    Ok(out)
+        Ok(out)
+    })
 }
 
 /// The text of plain math content, for operators and delimiters.
@@ -84,6 +97,7 @@ fn element<'a>(
     display: bool,
 ) -> Result<String, Error> {
     if let Some(t) = c.to_packed::<SymbolElem>() {
+        m.count_text(c.span(), t.text.len())?;
         return Ok(run(&t.text, face(s, false)));
     }
     if let Some(t) = c.to_packed::<TextElem>() {
@@ -91,10 +105,9 @@ fn element<'a>(
         // the math italics.
         let upright = t.text.chars().count() > 1
             && !t.text.chars().all(|ch| ch.is_ascii_digit() || ch == '.');
-        return Ok(run(
-            &t.text.as_str().replace('-', "\u{2212}"),
-            face(s, upright),
-        ));
+        let text = t.text.as_str().replace('-', "\u{2212}");
+        m.count_text(c.span(), text.len())?;
+        return Ok(run(&text, face(s, upright)));
     }
     if let Some(a) = c.to_packed::<AttachElem>() {
         return attach(m, a, s, display);
@@ -138,6 +151,7 @@ fn element<'a>(
     }
     if let Some(a) = c.to_packed::<AccentElem>() {
         let base = body(m, &a.base, s, display)?;
+        m.count_text(c.span(), a.accent.0.len_utf8())?;
         let chr = escape(&a.accent.0.to_string());
         return Ok(format!(
             "<m:acc><m:accPr><m:chr m:val=\"{chr}\"/></m:accPr><m:e>{base}</m:e></m:acc>"
@@ -146,6 +160,7 @@ fn element<'a>(
     if let Some(op) = c.to_packed::<OpElem>() {
         let text = plain_text(&op.text)
             .ok_or_else(|| m.unsupported(c.span(), "an operator that is not text"))?;
+        m.count_text(c.span(), text.len())?;
         return Ok(run(
             &text,
             Face {
@@ -189,7 +204,9 @@ fn element<'a>(
         return Ok(in_delims(&matrix(&rows), delim.open(), None));
     }
     if let Some(p) = c.to_packed::<PrimesElem>() {
-        return Ok(run(&primes(p.count), face(s, false)));
+        let text = primes(p.count);
+        m.count_text(c.span(), text.len())?;
+        return Ok(run(&text, face(s, false)));
     }
     if let Some(l) = c.to_packed::<LimitsElem>() {
         return body(m, &l.body, s, display);
@@ -319,6 +336,7 @@ fn attach<'a>(
     if let Some(op) = base_text
         && (display || t.is_some() || b.is_some())
     {
+        m.count_text(a.span(), op.len())?;
         return Ok(nary(
             &op,
             sub.as_deref(),
@@ -387,45 +405,39 @@ fn delimited<'a>(
     s: StyleChain<'a>,
     display: bool,
 ) -> Result<String, Error> {
-    let cx = &mut *m.cx;
-    let pairs: Vec<_> = typst_realize::realize(
-        RealizationKind::Math,
-        cx.engine,
-        &mut cx.locator,
-        cx.arenas,
-        content,
-        s,
-    )
-    .map_err(|e| crate::diagnostic_error(cx.world, &e))?
-    .into_iter()
-    .filter(|(c, _)| !c.is::<TagElem>() && !c.is::<SpaceElem>())
-    .collect();
-    // `lr((a))` holds the group `(a)`, itself an `lr`.
-    if let [(inner, s)] = pairs.as_slice()
-        && let Some(lr) = inner.to_packed::<LrElem>()
-    {
-        return delimited(m, c, &lr.body, *s, display);
-    }
-    let delim = |c: &Content| {
-        plain(c).or_else(|| c.to_packed::<StretchElem>().and_then(|s| plain(&s.body)))
-    };
-    let (Some(first), Some(last)) = (pairs.first(), pairs.last()) else {
-        return Err(m.unsupported(c.span(), "an empty `lr`"));
-    };
-    let (Some(open), Some(close)) = (delim(first.0), delim(last.0)) else {
-        return Err(m.unsupported(c.span(), "`lr` without delimiters"));
-    };
-    let mut inner = String::new();
-    if pairs.len() > 2 {
-        for (c, s) in &pairs[1..pairs.len() - 1] {
-            inner.push_str(&element(m, c, *s, display)?);
+    m.descend(c.span(), |m| {
+        let pairs: Vec<_> = realize_math(m, content, s)?
+            .into_iter()
+            .filter(|(c, _)| !c.is::<TagElem>() && !c.is::<SpaceElem>())
+            .collect();
+        // `lr((a))` holds the group `(a)`, itself an `lr`.
+        if let [(inner, s)] = pairs.as_slice()
+            && let Some(lr) = inner.to_packed::<LrElem>()
+        {
+            return delimited(m, c, &lr.body, *s, display);
         }
-    }
-    Ok(format!(
-        "<m:d><m:dPr><m:begChr m:val=\"{}\"/><m:endChr m:val=\"{}\"/></m:dPr><m:e>{inner}</m:e></m:d>",
-        attr(&open),
-        attr(&close)
-    ))
+        let delim = |c: &Content| {
+            plain(c).or_else(|| c.to_packed::<StretchElem>().and_then(|s| plain(&s.body)))
+        };
+        let (Some(first), Some(last)) = (pairs.first(), pairs.last()) else {
+            return Err(m.unsupported(c.span(), "an empty `lr`"));
+        };
+        let (Some(open), Some(close)) = (delim(first.0), delim(last.0)) else {
+            return Err(m.unsupported(c.span(), "`lr` without delimiters"));
+        };
+        m.count_text(c.span(), open.len() + close.len())?;
+        let mut inner = String::new();
+        if pairs.len() > 2 {
+            for (c, s) in &pairs[1..pairs.len() - 1] {
+                inner.push_str(&element(m, c, *s, display)?);
+            }
+        }
+        Ok(format!(
+            "<m:d><m:dPr><m:begChr m:val=\"{}\"/><m:endChr m:val=\"{}\"/></m:dPr><m:e>{inner}</m:e></m:d>",
+            attr(&open),
+            attr(&close)
+        ))
+    })
 }
 
 fn group_chr<'a>(

@@ -63,6 +63,8 @@ pub(crate) struct Mapper<'m, 'a, 'e> {
     items: usize,
     /// Bytes of text so far, against `ContentLimits::max_bytes`.
     text_bytes: usize,
+    /// Current nesting depth, against `ContentLimits::max_depth`.
+    depth: usize,
 }
 
 impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
@@ -74,6 +76,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             pending: None,
             items: 0,
             text_bytes: 0,
+            depth: 0,
         }
     }
 
@@ -127,7 +130,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
     }
 
     /// Counts bytes of text against the engine's limit.
-    fn count_text(&mut self, span: Span, n: usize) -> Result<(), Error> {
+    pub(crate) fn count_text(&mut self, span: Span, n: usize) -> Result<(), Error> {
         self.text_bytes = self.text_bytes.saturating_add(n);
         let max = self.cx.world.limits().content.max_bytes;
         if self.text_bytes > max {
@@ -139,6 +142,27 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             });
         }
         Ok(())
+    }
+
+    /// Runs `f` one nesting level deeper, stopping at `ContentLimits::max_depth`.
+    pub(crate) fn descend<T>(
+        &mut self,
+        span: Span,
+        f: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let max = self.cx.world.limits().content.max_depth;
+        if self.depth >= max {
+            return Err(Error::Limit {
+                place: self.cx.place(span),
+                message: format!(
+                    "the source nests deeper than {max} levels (ContentLimits::max_depth)"
+                ),
+            });
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
     }
 
     pub(crate) fn unsupported(&self, span: Span, what: impl Into<String>) -> Error {
@@ -174,30 +198,32 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         styles: StyleChain<'a>,
         ctx: &Ctx<'a>,
     ) -> Result<Vec<Block>, Error> {
-        let pairs = self.realize(content, styles)?;
-        let mut blocks = Vec::new();
-        let mut para = Para::default();
-        for (c, s) in pairs {
-            if let Some(tag) = c.to_packed::<TagElem>() {
-                if self.marker(tag, s)? {
-                    para.flush(&mut blocks);
+        self.descend(content.span(), |this| {
+            let pairs = this.realize(content, styles)?;
+            let mut blocks = Vec::new();
+            let mut para = Para::default();
+            for (c, s) in pairs {
+                if let Some(tag) = c.to_packed::<TagElem>() {
+                    if this.marker(tag, s)? {
+                        para.flush(&mut blocks);
+                    }
+                    continue;
                 }
-                continue;
+                if c.is::<ParbreakElem>() {
+                    para.flush(&mut blocks);
+                    continue;
+                }
+                if this.block(c, s, ctx, &mut para, &mut blocks)? {
+                    continue;
+                }
+                if para.inlines.is_empty() && para.align.is_none() {
+                    para.align = this.align_of(s, ctx.base);
+                }
+                this.inline(c, s, ctx, &mut para.inlines)?;
             }
-            if c.is::<ParbreakElem>() {
-                para.flush(&mut blocks);
-                continue;
-            }
-            if self.block(c, s, ctx, &mut para, &mut blocks)? {
-                continue;
-            }
-            if para.inlines.is_empty() && para.align.is_none() {
-                para.align = self.align_of(s, ctx.base);
-            }
-            self.inline(c, s, ctx, &mut para.inlines)?;
-        }
-        para.flush(&mut blocks);
-        Ok(blocks)
+            para.flush(&mut blocks);
+            Ok(blocks)
+        })
     }
 
     /// The alignment a style chain gives, where it differs from the
@@ -295,15 +321,11 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             && raw.block.get(s)
         {
             para.flush(blocks);
+            let text = raw_text(raw);
+            self.count_text(c.span(), text.len())?;
             let mut marks = ctx.marks.clone();
             marks.code = true;
-            blocks.push(paragraph(
-                vec![Inline::Text {
-                    text: raw_text(raw),
-                    marks,
-                }],
-                None,
-            ));
+            blocks.push(paragraph(vec![Inline::Text { text, marks }], None));
             return Ok(true);
         }
         if let Some(table) = c.to_packed::<TableElem>() {
@@ -447,19 +469,23 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         within: &str,
         out: &mut Vec<Inline>,
     ) -> Result<(), Error> {
-        for (c, s) in self.realize(content, styles)? {
-            if c.is::<TagElem>() {
-                continue;
+        self.descend(content.span(), |this| {
+            for (c, s) in this.realize(content, styles)? {
+                if c.is::<TagElem>() {
+                    continue;
+                }
+                if c.is::<ParbreakElem>() {
+                    return Err(
+                        this.unsupported(c.span(), format!("a paragraph break in {within}"))
+                    );
+                }
+                if is_block(c, s) {
+                    return Err(this.unsupported(c.span(), format!("{} in {within}", describe(c))));
+                }
+                this.inline(c, s, ctx, out)?;
             }
-            if c.is::<ParbreakElem>() {
-                return Err(self.unsupported(c.span(), format!("a paragraph break in {within}")));
-            }
-            if is_block(c, s) {
-                return Err(self.unsupported(c.span(), format!("{} in {within}", describe(c))));
-            }
-            self.inline(c, s, ctx, out)?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// One inline element.
@@ -500,6 +526,7 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 (false, true) => "\u{2018}",
                 (false, false) => "\u{2019}",
             };
+            self.count_text(c.span(), ch.len())?;
             push_text(out, ch, self.marks(s, ctx)?);
             return Ok(());
         }
@@ -563,9 +590,11 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
             return self.inlines_into(&e.body, s, &inner, "highlighted text", out);
         }
         if let Some(raw) = c.to_packed::<RawElem>() {
+            let text = raw_text(raw);
+            self.count_text(c.span(), text.len())?;
             let mut marks = self.marks(s, ctx)?;
             marks.code = true;
-            push_text(out, &raw_text(raw), marks);
+            push_text(out, &text, marks);
             return Ok(());
         }
         if let Some(link) = c.to_packed::<LinkElem>() {
@@ -606,11 +635,9 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 c.span(),
                 "a citation is written as a [@key] marker for the citation tool",
             );
-            push_text(
-                out,
-                &format!("[@{}]", cite.key.resolve().as_str()),
-                self.marks(s, ctx)?,
-            );
+            let text = format!("[@{}]", cite.key.resolve().as_str());
+            self.count_text(c.span(), text.len())?;
+            push_text(out, &text, self.marks(s, ctx)?);
             return Ok(());
         }
         if let Some(group) = c.to_packed::<CiteGroup>() {
@@ -624,7 +651,9 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 .filter_map(|c| c.to_packed::<CiteElem>())
                 .map(|c| format!("@{}", c.key.resolve().as_str()))
                 .collect();
-            push_text(out, &format!("[{}]", keys.join("; ")), self.marks(s, ctx)?);
+            let text = format!("[{}]", keys.join("; "));
+            self.count_text(c.span(), text.len())?;
+            push_text(out, &text, self.marks(s, ctx)?);
             return Ok(());
         }
         if let Some(note) = c.to_packed::<FootnoteElem>() {
@@ -810,39 +839,43 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
         s: StyleChain<'a>,
         ctx: &Ctx<'a>,
     ) -> Result<ListItem, Error> {
-        let mut content = Vec::new();
-        let mut list: Option<Box<List>> = None;
-        for (c, s) in self.realize(body, s)? {
-            if c.is::<TagElem>() {
-                continue;
-            }
-            let nested = if let Some(l) = c.to_packed::<ListElem>() {
-                Some(self.bullet_list(l, s, ctx)?)
-            } else if let Some(l) = c.to_packed::<EnumElem>() {
-                Some(self.number_list(c, l, s, ctx)?)
-            } else {
-                None
-            };
-            if let Some(nested) = nested {
-                if list.is_some() {
-                    return Err(self.unsupported(c.span(), "a list item with two lists"));
+        self.descend(body.span(), |this| {
+            let mut content = Vec::new();
+            let mut list: Option<Box<List>> = None;
+            for (c, s) in this.realize(body, s)? {
+                if c.is::<TagElem>() {
+                    continue;
                 }
-                list = Some(Box::new(nested));
-                continue;
+                let nested = if let Some(l) = c.to_packed::<ListElem>() {
+                    Some(this.bullet_list(l, s, ctx)?)
+                } else if let Some(l) = c.to_packed::<EnumElem>() {
+                    Some(this.number_list(c, l, s, ctx)?)
+                } else {
+                    None
+                };
+                if let Some(nested) = nested {
+                    if list.is_some() {
+                        return Err(this.unsupported(c.span(), "a list item with two lists"));
+                    }
+                    list = Some(Box::new(nested));
+                    continue;
+                }
+                if c.is::<ParbreakElem>() {
+                    return Err(this.unsupported(c.span(), "a list item with two paragraphs"));
+                }
+                if is_block(c, s) {
+                    return Err(
+                        this.unsupported(c.span(), format!("{} in a list item", describe(c)))
+                    );
+                }
+                if list.is_some() && !c.is::<SpaceElem>() {
+                    return Err(this.unsupported(c.span(), "text after a nested list"));
+                }
+                this.inline(c, s, ctx, &mut content)?;
             }
-            if c.is::<ParbreakElem>() {
-                return Err(self.unsupported(c.span(), "a list item with two paragraphs"));
-            }
-            if is_block(c, s) {
-                return Err(self.unsupported(c.span(), format!("{} in a list item", describe(c))));
-            }
-            if list.is_some() && !c.is::<SpaceElem>() {
-                return Err(self.unsupported(c.span(), "text after a nested list"));
-            }
-            self.inline(c, s, ctx, &mut content)?;
-        }
-        trim(&mut content);
-        Ok(ListItem { content, list })
+            trim(&mut content);
+            Ok(ListItem { content, list })
+        })
     }
 
     /// A figure: a table with its caption above it, a picture with its
@@ -957,7 +990,11 @@ impl<'m, 'a, 'e> Mapper<'m, 'a, 'e> {
                 self.warn(c.span(), "a relative picture height is left out");
             }
         }
-        image.alt = elem.alt.get_cloned(s).map(|a| a.to_string());
+        let alt = elem.alt.get_cloned(s).map(|a| a.to_string());
+        if let Some(alt) = &alt {
+            self.count_text(c.span(), alt.len())?;
+        }
+        image.alt = alt;
         Ok(image)
     }
 

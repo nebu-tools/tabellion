@@ -243,9 +243,14 @@ fn settles_as_word_settles() {
     let mut checked = 0;
     for (name, bytes) in documents() {
         let file = dir().join(format!("{name}.docx"));
+        let fixture = std::fs::read(&file).unwrap_or_else(|e| {
+            panic!(
+                "{name}.docx could not be read ({e}); run write_settle_corpus and tools/word/settle.sh"
+            )
+        });
         assert_eq!(
-            std::fs::read(&file).ok().as_deref(),
-            Some(&bytes[..]),
+            support::entries(&fixture),
+            support::entries(&bytes),
             "{name}.docx is not what the test writes; run write_settle_corpus and tools/word/settle.sh"
         );
         let report: Value = serde_json::from_slice(

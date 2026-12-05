@@ -14,8 +14,21 @@ MINGW* | MSYS* | CYGWIN*)
     ;;
 Darwin)
     # As in rextendr's Unix template: the archive alone links, R's own
-    # flags cover the rest.
+    # flags cover the rest. Match R's macOS deployment target when
+    # building Rust and C objects into the static archive so the linker
+    # does not warn on newer-version objects.
     printf 'PKG_LIBS = $(RUSTLIB)\n' > src/Makevars.platform
+    r_bin="${R_HOME:+${R_HOME}/bin/R}"
+    if [ -z "$r_bin" ] || [ ! -x "$r_bin" ]; then
+        r_bin="R"
+    fi
+    if command -v "$r_bin" >/dev/null 2>&1 || [ -x "$r_bin" ]; then
+        r_flags="$("$r_bin" CMD config CFLAGS 2>/dev/null || true) $("$r_bin" CMD config SHLIB_CFLAGS 2>/dev/null || true) $("$r_bin" CMD config CC 2>/dev/null || true) $("$r_bin" CMD config LDFLAGS 2>/dev/null || true) $("$r_bin" CMD config SHLIB_LD 2>/dev/null || true) $("$r_bin" CMD config SHLIB_LDFLAGS 2>/dev/null || true)"
+        macos_min="$(printf '%s\n' "$r_flags" | sed -n -e 's/.*-mmacosx-version-min=\([0-9][0-9.]*\).*/\1/p' -e 's/.*-mmacos-version-min=\([0-9][0-9.]*\).*/\1/p' | head -n 1)"
+        if [ -n "$macos_min" ]; then
+            printf 'RUST_BUILD_ENV = MACOSX_DEPLOYMENT_TARGET="$${MACOSX_DEPLOYMENT_TARGET:-%s}"\n' "$macos_min" >> src/Makevars.platform
+        fi
+    fi
     ;;
 *)
     printf 'PKG_LIBS = $(RUSTLIB) -lgcc_s -lutil -lrt -lpthread -lm -ldl\n' > src/Makevars.platform
