@@ -24,7 +24,7 @@ clap = { version = "4.6", features = ["derive"] }
 proptest = "1.12"
 roxmltree = "0.21"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
-toml = "0.8"
+toml = "1.2"
 tempfile = "3.27"
 
 # The R package links the engine with the Typst compiler, which makes a
