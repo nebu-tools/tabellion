@@ -64,12 +64,12 @@ static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
     let mut lib = LibraryBuilder::from_routines(&ROUTINES).build();
     let keep_fn = typst_library::foundations::NativeFuncData {
         function: typst_library::foundations::NativeFuncPtr(&|_, _, args| {
-            let id: ecow::EcoString = args.expect("block id")?;
+            let id: typst_library::foundations::Str = args.expect("block id")?;
             args.clone().finish()?;
             let mut dict = typst_library::foundations::Dict::new();
             dict.insert(
                 "tabellion-keep".into(),
-                typst_library::foundations::Value::Str(id.into()),
+                typst_library::foundations::Value::Str(id),
             );
             let elem = typst_library::introspection::MetadataElem::new(
                 typst_library::foundations::Value::Dict(dict),
@@ -100,20 +100,17 @@ static LIBRARY: LazyLock<LazyHash<Library>> = LazyLock::new(|| {
 
     let styled_fn = typst_library::foundations::NativeFuncData {
         function: typst_library::foundations::NativeFuncPtr(&|_, _, args| {
-            let style: ecow::EcoString = args.expect("style name")?;
-            let kind: Option<ecow::EcoString> = args.named("kind")?;
+            let style: typst_library::foundations::Str = args.expect("style name")?;
+            let kind: Option<typst_library::foundations::Str> = args.named("kind")?;
             let body: typst_library::foundations::Content = args.expect("body")?;
             args.clone().finish()?;
             let mut dict = typst_library::foundations::Dict::new();
             dict.insert(
                 "tabellion-style".into(),
-                typst_library::foundations::Value::Str(style.into()),
+                typst_library::foundations::Value::Str(style),
             );
             if let Some(k) = kind {
-                dict.insert(
-                    "kind".into(),
-                    typst_library::foundations::Value::Str(k.into()),
-                );
+                dict.insert("kind".into(), typst_library::foundations::Value::Str(k));
             }
             let marker = typst_library::introspection::MetadataElem::new(
                 typst_library::foundations::Value::Dict(dict),
