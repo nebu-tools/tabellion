@@ -1,0 +1,27 @@
+[package]
+name = "tabellion-r"
+description = "R interface to Word documents, through extendr"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "AGPL-3.0-only"
+repository = "https://github.com/nebu-tools/tabellion"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+name = "tabellion"
+
+[dependencies]
+nebu-docx = { path = "../rust/local/nebu-docx" }
+tabellion-typst = { path = "../rust/local/tabellion-typst" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+extendr-api = "0.8"
+extendr-ffi = "0.8"
+
+
+[workspace]
+
+[profile.release]
+strip = true
+lto = "thin"

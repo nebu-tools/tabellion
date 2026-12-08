@@ -1,0 +1,9 @@
+OBJECTS = entrypoint.o
+RUSTLIB = rustlib/target/release/libtabellion.a
+RUST_PREPARE = :
+RUST_BUILD_ENV =
+RUST_TARGET_FLAG =
+
+# Platform link flags, written by configure.
+include Makevars.platform
+include Makevars.rust
