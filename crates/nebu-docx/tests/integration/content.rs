@@ -3,7 +3,7 @@
 //! the writer has put it into a document. The same insertion gives the
 //! same bytes, and every document written is valid against the schemas.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::path::Path;

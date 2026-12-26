@@ -2,7 +2,7 @@
 //! back through the views, and compared byte for byte outside the
 //! insertion.
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

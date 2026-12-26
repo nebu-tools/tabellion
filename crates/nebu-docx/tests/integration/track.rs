@@ -4,7 +4,7 @@
 //! rejecting leaves a valid document without revisions whose text is the
 //! one the revisions promised.
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

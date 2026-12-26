@@ -2,7 +2,7 @@
 //! and backward captions and cross-references), undo rollback on failure,
 //! and lazy field updates on save or read.
 
-mod support;
+use crate::support;
 
 use nebu_docx::content::{Block, Cell, Inline, List, ListItem, Row, Table, TableStyleDef};
 use nebu_docx::{

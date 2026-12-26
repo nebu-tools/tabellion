@@ -1,6 +1,6 @@
 //! Edits change their target and nothing else.
 
-mod support;
+use crate::support;
 
 use std::ops::Range;
 
