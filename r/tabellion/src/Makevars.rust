@@ -20,7 +20,7 @@ Makevars.platform:
 $(RUSTLIB): cargo-force
 	@set -e; \
 	rustc --version; \
-	target_dir="$${TABELLION_CARGO_TARGET_DIR:-$(LOCAL_TARGET)}"; flags=""; \
+	target_dir="$(LOCAL_TARGET)"; flags=""; \
 	if [ -f rust/vendor.tar.xz ] || [ -d rust/vendor ]; then \
 	    if [ ! -d rust/vendor ]; then \
 	        rm -rf rust/vendor.tmp; mkdir -p rust/vendor.tmp; \
@@ -31,9 +31,7 @@ $(RUSTLIB): cargo-force
 	    jobs="$${TABELLION_CARGO_JOBS:-$(CARGO_JOBS)}"; \
 	    flags="--locked --offline -j $$jobs"; CARGO_NET_OFFLINE=true; export CARGO_NET_OFFLINE; \
 	elif [ -f ../../../Cargo.toml ] && grep -q 'r/tabellion/src/rustlib' ../../../Cargo.toml; then \
-	    if [ -z "$${TABELLION_CARGO_TARGET_DIR:-}" ]; then \
-	        target_dir="`cd ../../.. && pwd`/target"; \
-	    fi; \
+	    target_dir="`cd ../../.. && pwd`/target"; \
 	else \
 	    printf '%s\n' 'This copy of tabellion has neither the vendored crates of a release nor the Cargo workspace; build it from tools/stage-r.sh.' >&2; \
 	    exit 1; \

@@ -26,27 +26,17 @@ permissions:
 jobs:
   stage:
     runs-on: ubuntu-24.04
-    outputs:
-      lock_hash: ${{ steps.lock.outputs.hash }}
     steps:
       - uses: actions/checkout@v7
-      - id: lock
-        run: echo "hash=$(sha256sum Cargo.lock | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - id: rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: r-pkg-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.lock.outputs.hash }}
+          key: r-pkg-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: r-pkg-registry-v1-${{ runner.os }}-${{ runner.arch }}-
-      - uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/tabellion-r-target
-          key: r-pkg-target-v1-ubuntu-24.04-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ steps.lock.outputs.hash }}
-          restore-keys: r-pkg-target-v1-ubuntu-24.04-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
@@ -64,9 +54,14 @@ jobs:
           pkg=$(tools/stage-r.sh)
           echo "STAGE=$(dirname "$pkg")" >> "$GITHUB_ENV"
       - name: Build the source tarball
+        # R CMD build only compiles the library to execute vignettes; neither
+        # the source tarball nor the published r-universe tree contains binaries,
+        # so CRAN/r-universe users still build with Cargo.toml's thin LTO.
         env:
-          TABELLION_CARGO_TARGET_DIR: ${{ runner.temp }}/tabellion-r-target
           TABELLION_CARGO_JOBS: "4"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
         run: |
           cd "$STAGE"
           R CMD build tabellion
@@ -104,27 +99,13 @@ jobs:
           rtools-version: ""
       - uses: r-lib/actions/setup-pandoc@v2
       - name: Rust for the Windows toolchain of R
-        id: rust_win
         if: runner.os == 'Windows'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-gnu
       - name: Rust
-        id: rust_unix
         if: runner.os != 'Windows'
         uses: dtolnay/rust-toolchain@stable
-      - name: Prepare Cargo target cache path
-        shell: bash
-        run: |
-          target_dir=$(cygpath -m "$RUNNER_TEMP/tabellion-r-target" 2>/dev/null || echo "$RUNNER_TEMP/tabellion-r-target")
-          mkdir -p "$target_dir"
-          echo "TABELLION_CARGO_TARGET_DIR=$target_dir" >> "$GITHUB_ENV"
-          echo "TABELLION_CARGO_JOBS=4" >> "$GITHUB_ENV"
-      - uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/tabellion-r-target
-          key: r-pkg-target-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust_win.outputs.cachekey || steps.rust_unix.outputs.cachekey }}-${{ needs.stage.outputs.lock_hash }}
-          restore-keys: r-pkg-target-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust_win.outputs.cachekey || steps.rust_unix.outputs.cachekey }}-
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           packages: any::jsonlite, any::knitr, any::rmarkdown, any::testthat
@@ -133,6 +114,10 @@ jobs:
         shell: bash
         env:
           CARGO_NET_OFFLINE: "true"
+          TABELLION_CARGO_JOBS: "4"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
         run: R CMD check --no-manual dist/tabellion_*.tar.gz
       - name: Fail on warnings and notes of ours
         # The one left is "checking compiled code": exit and abort from
