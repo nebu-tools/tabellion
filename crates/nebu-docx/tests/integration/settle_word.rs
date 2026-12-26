@@ -8,7 +8,7 @@
 //! `revise::settle` and compares the paragraphs, the cells and the
 //! revisions left with Word's.
 
-mod support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

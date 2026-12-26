@@ -5,7 +5,7 @@
 //! The validator (`support/jsonschema.rs`) knows the part of JSON Schema
 //! the schemas use.
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

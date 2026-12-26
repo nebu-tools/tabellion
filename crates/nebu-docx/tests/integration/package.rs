@@ -4,7 +4,7 @@
 //! have: data descriptors, zip64, stored and deflated entries, extra fields,
 //! comments, unusual order and bytes before the first entry.
 
-mod support;
+use crate::support;
 
 use nebu_docx::{Document, Error, ns};
 use support::zipraw::{Layout, Spec, assert_records_kept, build, extra, records};

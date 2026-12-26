@@ -1,6 +1,6 @@
 //! Tracked and untracked text replacement inside one paragraph.
 
-mod support;
+use crate::support;
 
 use nebu_docx::content::Content;
 use nebu_docx::revise::{replace_all, replace_in_paragraph};

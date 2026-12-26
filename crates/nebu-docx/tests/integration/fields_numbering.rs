@@ -7,7 +7,7 @@
 //! Run `TABELLION_WRITE_FIXTURES=1 cargo test -p nebu-docx --test fields_numbering`
 //! to regenerate the `.docx` fixtures before re-running Word.
 
-mod support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 
