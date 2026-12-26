@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -13,7 +17,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -27,7 +33,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # tabellion-r links R, and R ships no MSVC import library, so its
       # test binary cannot link on Windows. Its logic is covered on the
@@ -52,7 +58,7 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
@@ -60,7 +66,12 @@ jobs:
           # SystemRequirements would install the distribution's cargo.
           packages: any::jsonlite, any::testthat
           dependencies: '"hard"'
+      # Correctness and byte-for-byte output do not need thin LTO or full
+      # release optimization; `bench` and `r-package.yml` cover release builds.
       - run: R CMD INSTALL r/tabellion
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
       - name: R tests, keeping what they write
         run: |
           export TABELLION_R_OUT="$RUNNER_TEMP/r-written"
@@ -76,7 +87,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo run --release -p tabellion -- bench corpus/birds.docx --find Marshes --with Fens
       - run: cargo run --release -p tabellion -- bench corpus/birds.docx --find Marshes --with Fens --author Bench
@@ -84,15 +95,19 @@ jobs:
 
   fuzz:
     # Every fuzz target for a short time, from seeds of the corpus.
+    # Pin nightly so Swatinem/rust-cache hits across runs instead of
+    # rebuilding all sanitizer-instrumented deps from scratch every day.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install nightly --profile minimal && rustup default nightly
+      - uses: dtolnay/rust-toolchain@nightly-2026-12-26
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: fuzz
-      - run: cargo install cargo-fuzz --locked
-      - name: Run each target for 30 seconds
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Build fuzz targets and run each for 30 seconds (4 in parallel)
         working-directory: fuzz
         run: |
           mkdir -p corpus/open corpus/views corpus/content corpus/typst
@@ -100,6 +115,32 @@ jobs:
           for f in ../corpus/*.docx; do { printf '\0'; cat "$f"; } > "corpus/views/$(basename "$f")"; done
           cp ../samples/survey.json corpus/content/
           cp ../r/tabellion/inst/examples/styles.typ corpus/typst/
-          for t in xml edit open views content write typst; do
-            cargo fuzz run "$t" -- -max_total_time=30
-          done
+          cargo fuzz build
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          log_dir=$(mktemp -d)
+          run_batch() {
+            local pids=() names=()
+            for t in "$@"; do
+              mkdir -p "corpus/$t" "artifacts/$t"
+              "./target/$triple/release/$t" \
+                "-artifact_prefix=$PWD/artifacts/$t/" \
+                -max_total_time=30 "corpus/$t" > "$log_dir/$t.log" 2>&1 &
+              pids+=($!)
+              names+=("$t")
+            done
+            local failed=0
+            for i in "${!pids[@]}"; do
+              local status=0
+              wait "${pids[$i]}" || status=$?
+              echo "::group::fuzz ${names[$i]} (exit $status)"
+              tail -n 60 "$log_dir/${names[$i]}.log"
+              echo "::endgroup::"
+              if [ "$status" -ne 0 ]; then
+                echo "::error::fuzz target ${names[$i]} failed with exit code $status"
+                failed=1
+              fi
+            done
+            return "$failed"
+          }
+          run_batch xml edit open views
+          run_batch content write typst
