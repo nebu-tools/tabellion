@@ -1,7 +1,7 @@
 //! The schema validator against documents Word wrote: what Word saves is
 //! valid, and the deliberate errors of a broken part are found.
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

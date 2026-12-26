@@ -2,7 +2,7 @@
 //! CDATA and processing instructions, and random edits on it. roxmltree, an
 //! independent parser, is the reference for what the XML means.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 

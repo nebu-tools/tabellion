@@ -20,7 +20,7 @@
 //! - the file Word saved still has every label, and the cross-references
 //!   still name them.
 
-mod support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

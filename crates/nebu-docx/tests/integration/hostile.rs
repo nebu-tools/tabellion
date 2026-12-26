@@ -1,7 +1,7 @@
 //! Malformed and hostile files give an error, never a panic, and stay within
 //! the limits.
 
-mod support;
+use crate::support;
 
 use nebu_docx::xml::Tree;
 use nebu_docx::{Document, Error, Limits};

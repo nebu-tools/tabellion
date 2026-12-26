@@ -1,7 +1,7 @@
 //! The views on documents written by hand: what they report, where they
 //! refuse, and that hostile input costs neither a panic nor a deep stack.
 
-mod support;
+use crate::support;
 
 use nebu_docx::{
     BlockKind, Document, Error, Inline, Limits, Locator, Revisions, StoryKind, TextOptions,

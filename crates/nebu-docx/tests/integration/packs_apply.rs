@@ -1,7 +1,7 @@
 //! Integration tests for content-control protection, TOML packs, and
 //! atomic `apply` / `fill_fields` operations.
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

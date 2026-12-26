@@ -4,7 +4,7 @@
 //! - Word -> JSON -> Word round-trip (with XSD validation)
 //! - `#keep` byte-for-byte preservation of content controls & text boxes (with XSD validation)
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

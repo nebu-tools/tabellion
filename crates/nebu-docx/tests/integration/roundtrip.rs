@@ -1,7 +1,7 @@
 //! An unchanged save gives back the input file, and parsing a part and
 //! writing it unchanged gives back its bytes.
 
-mod support;
+use crate::support;
 
 use nebu_docx::Document;
 use nebu_docx::xml::Tree;

@@ -1,7 +1,7 @@
 //! A node handle knows its tree. A handle from another tree, a clone
 //! included, is an error in every method, never a panic or another node.
 
-mod support;
+use crate::support;
 
 use nebu_docx::xml::{NodeId, Tree};
 use nebu_docx::{Document, Error};

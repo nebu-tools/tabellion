@@ -15,7 +15,7 @@
 //!
 //! Every document written on the way is valid against the schemas.
 
-mod support;
+use crate::support;
 
 use nebu_docx::revise::{replace_in_paragraph, settle};
 use nebu_docx::{BlockKind, Content, Document, Locator, Place, Revisions, TextOptions, Track};

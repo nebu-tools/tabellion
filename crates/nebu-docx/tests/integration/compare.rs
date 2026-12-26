@@ -1,6 +1,6 @@
 //! Integration and property tests for `nebu_docx::compare`.
 
-mod support;
+use crate::support;
 
 use std::collections::HashSet;
 use std::time::Instant;
