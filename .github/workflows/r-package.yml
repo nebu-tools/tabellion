@@ -10,8 +10,13 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: r-package-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
 
 # Read-only by default; only the publish job, which runs on pushes to
 # main and never for a pull request, may write.
@@ -21,9 +26,23 @@ permissions:
 jobs:
   stage:
     runs-on: ubuntu-24.04
+    outputs:
+      lock_hash: ${{ steps.lock.outputs.hash }}
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - id: lock
+        run: echo "hash=$(sha256sum Cargo.lock | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: rust
+        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ${{ runner.temp }}/tabellion-r-target
+          key: r-pkg-stage-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ steps.lock.outputs.hash }}
+          restore-keys: r-pkg-stage-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
@@ -41,6 +60,12 @@ jobs:
           pkg=$(tools/stage-r.sh)
           echo "STAGE=$(dirname "$pkg")" >> "$GITHUB_ENV"
       - name: Build the source tarball
+        env:
+          TABELLION_CARGO_TARGET_DIR: ${{ runner.temp }}/tabellion-r-target
+          TABELLION_CARGO_JOBS: "4"
+          # R CMD build only installs temporarily to render the vignette;
+          # the source tarball itself contains no compiled binary.
+          CARGO_PROFILE_RELEASE_LTO: "off"
         run: |
           cd "$STAGE"
           R CMD build tabellion
@@ -78,14 +103,34 @@ jobs:
           rtools-version: ""
       - uses: r-lib/actions/setup-pandoc@v2
       - name: Rust for the Windows toolchain of R
+        id: rust_win
         if: runner.os == 'Windows'
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add x86_64-pc-windows-gnu
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
       - name: Rust
+        id: rust_unix
         if: runner.os != 'Windows'
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Prepare Cargo target cache path
+        id: cargo_env
+        shell: bash
+        run: |
+          target_dir=$(cygpath -m "$RUNNER_TEMP/tabellion-r-target" 2>/dev/null || echo "$RUNNER_TEMP/tabellion-r-target")
+          mkdir -p "$target_dir"
+          echo "TABELLION_CARGO_TARGET_DIR=$target_dir" >> "$GITHUB_ENV"
+          echo "TABELLION_CARGO_JOBS=4" >> "$GITHUB_ENV"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "CARGO_PROFILE_RELEASE_LTO=off" >> "$GITHUB_ENV"
+            echo "lto=nolto" >> "$GITHUB_OUTPUT"
+          else
+            echo "lto=lto" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tabellion-r-target
+          key: r-pkg-check-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust_win.outputs.cachekey || steps.rust_unix.outputs.cachekey }}-${{ steps.cargo_env.outputs.lto }}-${{ needs.stage.outputs.lock_hash }}
+          restore-keys: r-pkg-check-v1-${{ matrix.os }}-${{ runner.arch }}-${{ steps.rust_win.outputs.cachekey || steps.rust_unix.outputs.cachekey }}-${{ steps.cargo_env.outputs.lto }}-
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           packages: any::jsonlite, any::knitr, any::rmarkdown, any::testthat
