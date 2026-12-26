@@ -117,8 +117,8 @@ jobs:
           for f in ../corpus/*.docx; do { printf '\0'; cat "$f"; } > "corpus/views/$(basename "$f")"; done
           cp ../samples/survey.json corpus/content/
           cp ../r/tabellion/inst/examples/styles.typ corpus/typst/
-          cargo fuzz build
           triple=$(rustc -vV | sed -n 's/^host: //p')
+          cargo fuzz build --target "$triple"
           log_dir=$(mktemp -d)
           run_batch() {
             local pids=() names=()
