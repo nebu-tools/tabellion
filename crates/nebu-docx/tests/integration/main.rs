@@ -3,6 +3,7 @@
 //! Keeping the standard integration tests in one crate compiles `support`
 //! once and links a single binary instead of 24 separate ones.
 
+#[path = "../support/mod.rs"]
 mod support;
 
 mod compare;
