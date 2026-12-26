@@ -28,7 +28,8 @@ $(RUSTLIB): cargo-force
 	        mv rust/vendor.tmp/vendor rust/vendor; rmdir rust/vendor.tmp; \
 	    fi; \
 	    mkdir -p .cargo; cp rust/vendor-config.toml .cargo/config.toml; \
-	    flags="--locked --offline -j $(CARGO_JOBS)"; CARGO_NET_OFFLINE=true; export CARGO_NET_OFFLINE; \
+	    jobs="$${TABELLION_CARGO_JOBS:-$(CARGO_JOBS)}"; \
+	    flags="--locked --offline -j $$jobs"; CARGO_NET_OFFLINE=true; export CARGO_NET_OFFLINE; \
 	elif [ -f ../../../Cargo.toml ] && grep -q 'r/tabellion/src/rustlib' ../../../Cargo.toml; then \
 	    target_dir="`cd ../../.. && pwd`/target"; \
 	else \
