@@ -10,8 +10,13 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: r-package-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
 
 # Read-only by default; only the publish job, which runs on pushes to
 # main and never for a pull request, may write.
@@ -23,7 +28,15 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: r-pkg-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: r-pkg-registry-v1-${{ runner.os }}-${{ runner.arch }}-
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: release
@@ -41,6 +54,14 @@ jobs:
           pkg=$(tools/stage-r.sh)
           echo "STAGE=$(dirname "$pkg")" >> "$GITHUB_ENV"
       - name: Build the source tarball
+        # R CMD build only compiles the library to execute vignettes; neither
+        # the source tarball nor the published r-universe tree contains binaries,
+        # so CRAN/r-universe users still build with Cargo.toml's thin LTO.
+        env:
+          TABELLION_CARGO_JOBS: "4"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
         run: |
           cd "$STAGE"
           R CMD build tabellion
@@ -79,13 +100,12 @@ jobs:
       - uses: r-lib/actions/setup-pandoc@v2
       - name: Rust for the Windows toolchain of R
         if: runner.os == 'Windows'
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add x86_64-pc-windows-gnu
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
       - name: Rust
         if: runner.os != 'Windows'
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        uses: dtolnay/rust-toolchain@stable
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           packages: any::jsonlite, any::knitr, any::rmarkdown, any::testthat
@@ -94,6 +114,10 @@ jobs:
         shell: bash
         env:
           CARGO_NET_OFFLINE: "true"
+          TABELLION_CARGO_JOBS: "4"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
         run: R CMD check --no-manual dist/tabellion_*.tar.gz
       - name: Fail on warnings and notes of ours
         # The one left is "checking compiled code": exit and abort from

@@ -90,7 +90,7 @@ FIX
     # list goes in inst/COPYRIGHTS, and a crate without its licence text
     # gets one.
     python3 -I "$repo/tools/licenses.py" rust/vendor ../inst/COPYRIGHTS
-    tar -C rust -cJf rust/vendor.tar.xz vendor
+    XZ_OPT="-T0" tar -C rust -cJf rust/vendor.tar.xz vendor
     rm -rf rust/vendor
 )
 printf '%s\n' "$STAGE/tabellion"
